@@ -1,5 +1,7 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../config/sequelizeConfig');
+const User = require('./User');
+const Department = require('./Department'); // Assuming a Department model exists
 
 const Request = sequelize.define('Request', {
   itemName: {
@@ -26,6 +28,18 @@ const Request = sequelize.define('Request', {
     type: DataTypes.ENUM('pending', 'approved', 'rejected', 'paid'),
     defaultValue: 'pending',
   },
+  departmentId: {
+    type: DataTypes.INTEGER,
+    allowNull: true, // Make this allowNull: false if departmentId is mandatory
+  },
+  userId: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+  },
 });
+
+// Define associations
+Request.belongsTo(User, { foreignKey: 'userId' });
+Request.belongsTo(Department, { foreignKey: 'departmentId' });
 
 module.exports = Request;

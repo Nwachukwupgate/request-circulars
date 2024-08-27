@@ -6,23 +6,37 @@ require('dotenv').config();
 exports.login = async (req, res) => {
   const { email, password } = req.body;
 
+  // Check if email and password are provided
+  if (!email || !password) {
+    return res.status(400).json({ message: 'Email and password are required' });
+  }
+
   try {
     const user = await User.findOne({ where: { email } });
+    
     if (!user) {
+      // No user found with the provided email
       return res.status(404).json({ message: 'User not found' });
     }
 
+    // Compare provided password with the stored hash
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
+      // Passwords do not match
       return res.status(400).json({ message: 'Invalid credentials' });
     }
 
-    const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, {
-      expiresIn: '1d',
-    });
+    // Generate a JWT token
+    const token = jwt.sign(
+      { userId: user.id }, 
+      process.env.JWT_SECRET, 
+      { expiresIn: '1d' } // Token expires in 1 day
+    );
 
-    res.json({ token });
+    // Respond with the token and a success message
+    res.json({ token, message: "Login Successful!" });
   } catch (error) {
+    console.error('Error during login:', error); // Log the error for debugging
     res.status(500).json({ message: 'Server error' });
   }
 };

@@ -25,3 +25,26 @@ module.exports = sequelize;
 // });
 
 // module.exports = sequelize;
+
+// module.exports = {
+//   development: {
+//     use_env_variable: 'DATABASE_URL',
+//     dialect: 'postgres',
+//     dialectOptions: {
+//       ssl: {
+//         require: true,
+//         rejectUnauthorized: false, // Necessary for connecting to Neon.tech
+//       },
+//     },
+//   },
+//   production: {
+//     use_env_variable: 'DATABASE_URL',
+//     dialect: 'postgres',
+//     dialectOptions: {
+//       ssl: {
+//         require: true,
+//         rejectUnauthorized: false, // Necessary for connecting to Neon.tech
+//       },
+//     },
+//   },
+// };

@@ -84,15 +84,32 @@ exports.getUserDetails = async (req, res) => {
     if (token.startsWith('Bearer ')) {
       token = token.split(' ')[1];
     }
-
+    console.log("token", token);
+    
     // Verify and decode the token to get the user ID
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const userId = decoded.id;
-
+    console.log("id", userId);
+    
     // Find the user by ID and select only the relevant attributes
     const user = await User.findByPk(userId, {
-      attributes: ['id', 'firstName', 'surname', 'email', 'departmentId', 'roleId', 'employeeType']
+      attributes: ['id', 'firstName', 'surname', 'email', 'employeeType'],
+      include: [
+        {
+          model: Department,
+          as: 'department', // Alias must match the one used in User model association
+          attributes: ['id', 'name'],
+        },
+        {
+          model: Role,
+          as: 'role', // Alias must match the one used in User model association
+          attributes: ['id', 'name'],
+        },
+      ],
     });
+
+    console.log("user", user);
+    
 
     // If the user is not found, return a 404 error
     if (!user) {
@@ -104,5 +121,27 @@ exports.getUserDetails = async (req, res) => {
   } catch (error) {
     console.error('Error fetching user details:', error);
     res.status(500).json({ message: 'Server error', error });
+  }
+};
+
+exports.getAllEmployees = async (req, res) => {
+  try {
+
+    // Extract pagination parameters from the request query
+    const limit = parseInt(req.query.limit, 10) || 10; // Default to 10 employees per page
+    const offset = parseInt(req.query.offset, 10) || 0; // Default to starting at the first employee
+
+    // Use findAndCountAll to get employees with limit and offset
+    const { count, rows } = await User.findAndCountAll({
+      limit,
+      offset,
+    });
+
+    // Respond with the list of employees, the count, and pagination info
+    res.status(200).json({ count, employees: rows, limit, offset });
+  } catch (error) {
+    // Handle any errors that occur
+    console.error('Error fetching employees:', error);
+    res.status(500).json({ error: 'An error occurred while fetching employees' });
   }
 };
