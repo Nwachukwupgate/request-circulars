@@ -1,10 +1,9 @@
-const { DataTypes } = require('sequelize');
+const { DataTypes, Model } = require('sequelize');
 const sequelize = require('../config/sequelizeConfig');
-const Department = require('./Department');
-const Role = require('./Role')
 
+class User extends Model {}
 
-const User = sequelize.define('User', {
+User.init({
   firstName: {
     type: DataTypes.STRING,
     allowNull: false,
@@ -34,10 +33,11 @@ const User = sequelize.define('User', {
     type: DataTypes.ENUM('staff', 'contract'),
     allowNull: false,
   },
+}, {
+  sequelize,
+  modelName: 'User',
+  tableName: 'Users',
+  timestamps: true,
 });
-
-// Define associations
-User.belongsTo(Department, { foreignKey: 'departmentId', as: 'department' });
-User.belongsTo(Role, { foreignKey: 'roleId', as: 'role' });
 
 module.exports = User;

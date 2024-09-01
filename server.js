@@ -4,16 +4,25 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const User = require('./models/User');
 const sequelize = require('./config/sequelizeConfig');
+// const sequelize = require('./models')
 const cors = require('cors')
 const updateDailyStats = require("./utils/updateDailyStats")
-
+const cloudinary = require('cloudinary').v2;
 
 
 const app = express();
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ limit: '10mb', extended: true }));
+
 app.use(cors({
   origin: true, // Allow all origins
 }));
-app.use(express.json());
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
+
 
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
@@ -23,6 +32,7 @@ const roleRoutes = require('./routes/roles');
 const requestRoutes = require('./routes/requests');
 const dataRoutes = require('./routes/data')
 
+app.use('/uploads', express.static('uploads'));
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/circulars', circularRoutes);
@@ -55,10 +65,14 @@ async function generateTokenForUser(email, password) {
 const PORT = process.env.PORT || 5000;
 updateDailyStats()
 
-sequelize.sync().then(() => {
-  app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
+sequelize.sync()
+  .then(() => {
+    console.log('Database synchronized');
+    app.listen(PORT, () => {
+      console.log(`Server running on port ${PORT}`);
+    });
+  })
+  .catch(err => {
+    console.error('Error syncing database:', err);
   });
-});
-
 

@@ -1,28 +1,30 @@
-const multer = require('multer');
-const path = require('path');
+const multer = require("multer")
 
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, 'uploads/');
-  },
-  filename: (req, file, cb) => {
-    cb(null, `${Date.now()}_${path.basename(file.originalname)}`);
-  },
-});
+    filename: function (req, file, cb) {
+        cb(null, file.originalname)
+    }
+})
 
 const fileFilter = (req, file, cb) => {
-  const allowedTypes = /jpeg|jpg|png|gif/;
-  const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-  const mimetype = allowedTypes.test(file.mimetype);
+    const allowedFormats = ["image/jpeg", "image/png"]
 
-  if (extname && mimetype) {
-    cb(null, true);
-  } else {
-    cb(new Error('Only images are allowed'));
-  }
-};
+    if (allowedFormats.includes(file.mimetype)) {
+        cb(null, true)
+    } else {
+        const res = {
+            status: 400,
+            description: 'Bad Request',
+            result: 'Only JPEG and PNG are allowed.'
+        }
 
-module.exports = multer({
-  storage,
-  fileFilter,
-});
+        cb(JSON.stringify(res, null, 2), false)
+    }
+}
+
+const upload = multer({
+    storage: storage,
+    fileFilter: fileFilter
+})
+
+module.exports = upload

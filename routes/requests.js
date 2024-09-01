@@ -1,5 +1,6 @@
 const express = require('express');
 const multer = require('../middleware/multer');
+const upload = require('../middleware/multer')
 const {
   createRequest,
   getAllRequests,
@@ -11,8 +12,8 @@ const {
 const authMiddleware = require('../middleware/auth');
 const router = express.Router();
 
-router.post('/', authMiddleware, multer.single('image'), createRequest);
-router.get('/', authMiddleware, getAllRequests);
+router.post('/', authMiddleware, createRequest);
+router.get('/filterby', authMiddleware, getAllRequests);
 router.get('/:id', authMiddleware, getRequestById);
 router.patch('/:id/status', authMiddleware, updateRequestStatus);
 router.delete('/:id', authMiddleware, deleteRequest);

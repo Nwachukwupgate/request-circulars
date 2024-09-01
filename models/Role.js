@@ -1,16 +1,18 @@
-const { DataTypes } = require('sequelize');
+const { DataTypes, Model } = require('sequelize');
 const sequelize = require('../config/sequelizeConfig');
-const User = require('./User')
 
-const Role = sequelize.define('Role', {
+class Role extends Model {}
+
+Role.init({
   name: {
     type: DataTypes.STRING,
     allowNull: false,
-    unique: true,
   },
+}, {
+  sequelize,
+  modelName: 'Role',
+  tableName: 'Roles',
+  timestamps: true,
 });
-
-// Define reverse association
-// Role.hasMany(User, { foreignKey: 'roleId', as: 'users' });
 
 module.exports = Role;

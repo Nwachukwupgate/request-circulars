@@ -11,64 +11,87 @@ exports.registerUser = async (req, res) => {
   const { firstName, surname, email, departmentId, roleId, employeeType } = req.body;
 
   try {
-    // Validate department and role
-    const department = await Department.findByPk(departmentId);
-    const role = await Role.findByPk(roleId);
+      // Validate department and role
+      const department = await Department.findByPk(departmentId);
+      const role = await Role.findByPk(roleId);
 
-    if (!department || !role) {
-      return res.status(400).json({ message: 'Invalid department or role' });
-    }
+      if (!department || !role) {
+          return res.status(400).json({ message: 'Invalid department or role' });
+      }
 
-    // Check if email already exists
-    const existingUser = await User.findOne({ where: { email } });
-    if (existingUser) {
-      return res.status(409).json({ message: 'Email already in use' });
-    }
+      // Check if email already exists
+      const existingUser = await User.findOne({ where: { email } });
+      if (existingUser) {
+          return res.status(409).json({ message: 'Email already in use' });
+      }
 
-    // Generate and hash password
-    const password = generatePassword(email, firstName);
-    const hashedPassword = await bcrypt.hash(password, 10);
+      // Generate and hash password
+      const password = generatePassword(email, firstName);
+      const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Create new user
-    const newUser = await User.create({
-      firstName,
-      surname,
-      email,
-      password: hashedPassword,
-      departmentId,
-      roleId,
-      employeeType,
-    });
+      // Create new user
+      const newUser = await User.create({
+          firstName,
+          surname,
+          email,
+          password: hashedPassword,
+          departmentId,
+          roleId,
+          employeeType,
+      });
 
-    // Generate JWT token
-    const token = jwt.sign(
-      { id: newUser.id, email: newUser.email },
-      process.env.JWT_SECRET,
-      { expiresIn: '1h' } // Token expires in 1 hour
-    );
-
-    // Send email
-    try {
-      await sendEmail(
-        email,
-        'Your Login Details',
-        `<p>Your login details are:</p>
-         <p>Email: ${email}</p>
-         <p>Password: ${password}</p>`,
-        `Your login details for the request and circular of GMH Luxury are:\nEmail: ${email}\nPassword: ${password}`
+      // Generate JWT token
+      const token = jwt.sign(
+          { id: newUser.id, email: newUser.email },
+          process.env.JWT_SECRET,
+          { expiresIn: '1d' }
       );
-      res.status(201).json({ newUser, token });
-    } catch (emailError) {
-      // Rollback user creation if email fails
-      await User.destroy({ where: { email } });
-      res.status(500).json({ message: 'User created but email sending failed', error: emailError });
-    }
+
+      // Send email
+      const mailOptions = {
+          from: '"GMH Circular/Request" <noreply@gmhluxury.com>',
+          to: email,
+          subject: "Your Login details!",
+          html: `
+              <!doctype html>
+              <html>
+                  <head>
+                      <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+                  </head>
+                  <body style="font-family: sans-serif;">
+                      <div style="display: block; margin: auto; max-width: 600px;" class="main">
+                          <h1 style="font-size: 18px; font-weight: bold; margin-top: 20px">Congrats you are now registered in GMH circular/Request System!</h1>
+                          <p>Login with</p>
+                          <p>${email}</p>
+                          <p>${password}</p>
+                      </div>
+                      <style>
+                          .main { background-color: white; }
+                          a:hover { border-left-width: 1em; min-height: 2em; }
+                      </style>
+                  </body>
+              </html>
+          `,
+      };
+
+      transporter.sendMail(mailOptions, (error, info) => {
+          if (error) {
+              console.log(error);
+              // Rollback user creation if email fails
+              User.destroy({ where: { email } });
+              res.status(500).json({ message: 'User created but email sending failed check app for password', error });
+          } else {
+              console.log('Email sent: ' + info.response);
+              res.status(201).json({ newUser, token, message: `${firstName} account created successfully!` });
+          }
+      });
 
   } catch (error) {
-    console.error('Error:', error);
-    res.status(500).json({ message: 'Server error', error });
+      console.error('Error:', error);
+      res.status(500).json({ message: 'Server error', error });
   }
 };
+
 
 exports.getUserDetails = async (req, res) => {
   try {
@@ -126,13 +149,26 @@ exports.getUserDetails = async (req, res) => {
 
 exports.getAllEmployees = async (req, res) => {
   try {
-
     // Extract pagination parameters from the request query
     const limit = parseInt(req.query.limit, 10) || 10; // Default to 10 employees per page
     const offset = parseInt(req.query.offset, 10) || 0; // Default to starting at the first employee
 
-    // Use findAndCountAll to get employees with limit and offset
+    // Use findAndCountAll to get employees with limit, offset, and sorting
     const { count, rows } = await User.findAndCountAll({
+      attributes: ['id', 'firstName', 'surname', 'email', 'employeeType'],
+      include: [
+        {
+          model: Department,
+          as: 'department', // Ensure this alias matches your association in the User model
+          attributes: ['id', 'name'],
+        },
+        {
+          model: Role,
+          as: 'role', // Ensure this alias matches your association in the User model
+          attributes: ['id', 'name'],
+        },
+      ],
+      order: [['createdAt', 'DESC']], // Order by creation date, newest first
       limit,
       offset,
     });
@@ -145,3 +181,5 @@ exports.getAllEmployees = async (req, res) => {
     res.status(500).json({ error: 'An error occurred while fetching employees' });
   }
 };
+
+

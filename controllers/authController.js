@@ -13,7 +13,6 @@ exports.login = async (req, res) => {
 
   try {
     const user = await User.findOne({ where: { email } });
-    
     if (!user) {
       // No user found with the provided email
       return res.status(404).json({ message: 'User not found' });
@@ -22,7 +21,7 @@ exports.login = async (req, res) => {
     // Compare provided password with the stored hash
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
-      // Passwords do not match
+      // Passwords do not matchuseruser
       return res.status(400).json({ message: 'Invalid credentials' });
     }
 

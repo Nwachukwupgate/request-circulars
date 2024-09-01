@@ -1,9 +1,9 @@
-const { DataTypes } = require('sequelize');
+const { DataTypes, Model } = require('sequelize');
 const sequelize = require('../config/sequelizeConfig');
-const User = require('./User');
-const Department = require('./Department'); // Assuming a Department model exists
 
-const Request = sequelize.define('Request', {
+class Request extends Model {}
+
+Request.init({
   itemName: {
     type: DataTypes.STRING,
     allowNull: false,
@@ -24,22 +24,65 @@ const Request = sequelize.define('Request', {
     type: DataTypes.STRING,
     allowNull: true,
   },
-  status: {
-    type: DataTypes.ENUM('pending', 'approved', 'rejected', 'paid'),
+  hodApprovalStatus: {
+    type: DataTypes.ENUM('pending', 'approved', 'rejected'),
     defaultValue: 'pending',
+    allowNull: false,
   },
-  departmentId: {
-    type: DataTypes.INTEGER,
-    allowNull: true, // Make this allowNull: false if departmentId is mandatory
+  cfoApprovalStatus: { // Add this field
+    type: DataTypes.ENUM('pending', 'approved', 'rejected'),
+    allowNull: true,
+    defaultValue: 'pending', // Default value if not provided
+  },
+  cooApprovalStatus: {
+    type: DataTypes.ENUM('pending', 'approved', 'rejected'),
+    defaultValue: 'pending',
+    allowNull: false,
+  },
+  mdApprovalStatus: {
+    type: DataTypes.ENUM('pending', 'approved', 'rejected'),
+    defaultValue: 'pending',
+    allowNull: false,
+  },
+  accountStatus: {
+    type: DataTypes.ENUM('pending', 'paid'),
+    defaultValue: 'pending',
+    allowNull: false,
+  },
+  finalStatus: {
+    type: DataTypes.ENUM('pending', 'approved', 'rejected'),
+    defaultValue: 'pending',
+    allowNull: false,
   },
   userId: {
     type: DataTypes.INTEGER,
     allowNull: false,
+    references: {
+      model: 'Users',
+      key: 'id',
+    },
   },
+  departmentId: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    references: {
+      model: 'Departments',
+      key: 'id',
+    },
+  },
+  roleId: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    references: {
+      model: 'Roles',
+      key: 'id',
+    },
+  },
+}, {
+  sequelize,
+  modelName: 'Request',
+  tableName: 'Requests',
+  timestamps: true,
 });
-
-// Define associations
-Request.belongsTo(User, { foreignKey: 'userId' });
-Request.belongsTo(Department, { foreignKey: 'departmentId' });
 
 module.exports = Request;
