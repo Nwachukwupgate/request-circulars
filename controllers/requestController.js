@@ -4,6 +4,10 @@ const Department = require('../models/Department');
 const Role = require('../models/Role');
 const cloudinary = require('cloudinary').v2;
 const { decode } = require('base64-arraybuffer');
+const { Op } = require('sequelize');
+const moment = require('moment');
+
+
 
 exports.createRequest = async (req, res) => {
   try {
@@ -63,6 +67,9 @@ exports.createRequest = async (req, res) => {
 exports.getAllRequests = async (req, res) => {
   try {
     const user = req.user;
+    
+    // Extract filter, startDate, and endDate from request query
+    const { filter, startDate, endDate } = req.query;
 
     let requests;
     let whereCondition = {}; // Default is an empty condition, which means no filter
@@ -85,6 +92,7 @@ exports.getAllRequests = async (req, res) => {
       };
     }
 
+    // Role-based request filtering logic
     if (['cfo', 'coo', 'md', 'account hod'].includes(user.role)) {
       requests = await Request.findAll({
         where: whereCondition,
@@ -92,7 +100,7 @@ exports.getAllRequests = async (req, res) => {
           { model: User, as: 'user', attributes: ['firstName', 'surname', 'email'] },
           { model: Department, as: 'requestDepartment', attributes: ['name'] },
           { model: Role, as: 'role', attributes: ['name'] },
-        ]
+        ],
       });
     } else if (user.role === 'hod') {
       requests = await Request.findAll({
@@ -101,20 +109,21 @@ exports.getAllRequests = async (req, res) => {
           { model: User, as: 'user', attributes: ['firstName', 'surname', 'email'] },
           { model: Department, as: 'requestDepartment', attributes: ['name'] },
           { model: Role, as: 'role', attributes: ['name'] },
-        ]
+        ],
       });
     } else if (['staff', 'contract'].includes(user.employeeType)) {
       requests = await Request.findAll({
-        where: { ...whereCondition, userId: user.id },       
-          include: [
-            { model: User, as: 'user', attributes: ['firstName', 'surname', 'email'] },
-            { model: Department, as: 'requestDepartment', attributes: ['name'] },
-            { model: Role, as: 'role', attributes: ['name'] }
-          ]      
+        where: { ...whereCondition, userId: user.id },
+        include: [
+          { model: User, as: 'user', attributes: ['firstName', 'surname', 'email'] },
+          { model: Department, as: 'requestDepartment', attributes: ['name'] },
+          { model: Role, as: 'role', attributes: ['name'] },
+        ],
       });
     } else {
       return res.status(403).json({ message: 'Access forbidden' });
     }
+
     res.status(200).json(requests);
   } catch (error) {
     console.error('Error in getAllRequests:', error);
