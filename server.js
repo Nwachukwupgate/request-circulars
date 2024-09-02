@@ -45,6 +45,7 @@ async function generateTokenForUser(email, password) {
   try {
     // Find the user by email and password
     const user = await User.findOne({ where: { email, password } });
+    console.log("user", user);
 
     if (!user) {
       console.log('User not found or password incorrect');
@@ -52,7 +53,7 @@ async function generateTokenForUser(email, password) {
     }
 
     // Generate a token
-    const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, { expiresIn: '1d' });
+    const token = jwt.sign({ id: user.id, email: user.email }, process.env.JWT_SECRET, { expiresIn: '1d' });
     console.log('Token for this user is here:', token);
   } catch (error) {
     console.error('Error generating token:', error);

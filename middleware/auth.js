@@ -18,10 +18,10 @@ module.exports = async (req, res, next) => {
   try {
     // Verify and decode the token using the secret key
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    
-    // Fetch the full user details from the database using the user ID from the token
+
+    // Correctly use `id` to fetch user details from the token
     const user = await User.findOne({
-      where: { id: decoded.id }, // Use the user ID from the decoded token
+      where: { id: decoded.id }, // Use `id` instead of `userId`
       attributes: ['id', 'firstName', 'surname', 'email', 'roleId', 'departmentId', 'employeeType'], // Include necessary fields
     });
 
