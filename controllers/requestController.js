@@ -13,31 +13,31 @@ exports.createRequest = async (req, res) => {
   try {
     const { itemName, itemDescription, amount, dateNeeded, image } = req.body;
     const userId = req.user.id;
+    let imageUrl = null;
 
-    if (!image) {
-      return res.status(400).json({ error: 'Missing image' });
+    // If an image is provided, decode and upload it
+    if (image) {
+      const arrayBuffer = decode(image.split(',')[1]);
+      const imageBuffer = Buffer.from(arrayBuffer);
+
+      const uploadImage = () =>
+        new Promise((resolve, reject) => {
+          const uploadStream = cloudinary.uploader.upload_stream(
+            { folder: 'gmh' },
+            (error, result) => {
+              if (error) {
+                return reject(error);
+              }
+              resolve(result.secure_url);
+            }
+          );
+          uploadStream.end(imageBuffer);
+        });
+
+      imageUrl = await uploadImage();
     }
 
-    // Decode and upload the image
-    const arrayBuffer = decode(image.split(',')[1]);
-    const imageBuffer = Buffer.from(arrayBuffer);
-
-    const uploadImage = () =>
-      new Promise((resolve, reject) => {
-        const uploadStream = cloudinary.uploader.upload_stream(
-          { folder: 'gmh' },
-          (error, result) => {
-            if (error) {
-              return reject(error);
-            }
-            resolve(result.secure_url);
-          }
-        );
-        uploadStream.end(imageBuffer);
-      });
-
-    const imageUrl = await uploadImage();
-
+    // Fetch user details to include departmentId and roleId in the request
     const user = await User.findByPk(userId, {
       attributes: ['departmentId', 'roleId']
     });
@@ -46,12 +46,13 @@ exports.createRequest = async (req, res) => {
       return res.status(404).json({ error: 'User not found' });
     }
 
+    // Create a new request with or without the image URL
     const request = await Request.create({
       itemName,
       itemDescription,
       amount,
       dateNeeded,
-      imageUrl,
+      imageUrl, // This will be null if no image was provided
       userId,
       departmentId: user.departmentId,
       roleId: user.roleId
@@ -63,6 +64,7 @@ exports.createRequest = async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 };
+
 
 exports.getAllRequests = async (req, res) => {
   try {
