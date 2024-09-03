@@ -24,6 +24,8 @@ module.exports = async (req, res, next) => {
       where: { id: decoded.id }, // Use `id` instead of `userId`
       attributes: ['id', 'firstName', 'surname', 'email', 'roleId', 'departmentId', 'employeeType'], // Include necessary fields
     });
+    // console.log("user authenticate", user);
+    
 
     if (!user) {
       return res.status(401).json({ message: 'User not found' });

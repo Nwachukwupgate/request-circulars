@@ -95,7 +95,7 @@ exports.getAllRequests = async (req, res) => {
     }
 
     // Role-based request filtering logic
-    if (['cfo', 'coo', 'md', 'account hod'].includes(user.role)) {
+    if ([11, 4, 3, 12].includes(user.roleId)) {
       requests = await Request.findAll({
         where: whereCondition,
         include: [
@@ -104,7 +104,7 @@ exports.getAllRequests = async (req, res) => {
           { model: Role, as: 'role', attributes: ['name'] },
         ],
       });
-    } else if (user.role === 'hod') {
+    } else if (user.roleId === 10) {
       requests = await Request.findAll({
         where: { ...whereCondition, departmentId: user.departmentId },
         include: [
@@ -135,7 +135,8 @@ exports.getAllRequests = async (req, res) => {
 
 exports.getRequestById = async (req, res) => {
   const { id } = req.params;
-
+  console.log("id", id);
+  
   try {
     const request = await Request.findByPk(id, {
       include: [
@@ -170,10 +171,10 @@ exports.updateRequestStatus = async (req, res) => {
     }
 
     const user = req.user;
-    if (user.role === 'hod' && request.departmentId !== user.departmentId) {
+    if (user.roleId === 10 && request.departmentId !== user.departmentId) {
       return res.status(403).json({ message: 'Access forbidden: Not authorized to approve/reject this request' });
     }
-    if (['md', 'coo', 'cfo'].includes(user.role)) {
+    if ([3, 4, 11].includes(user.roleId)) {
       request.status = status;
       request.comment = comment
       await request.save();
@@ -181,10 +182,10 @@ exports.updateRequestStatus = async (req, res) => {
       return res.status(403).json({ message: 'Access forbidden' });
     }
 
-    if (status === 'approved' && user.role === 'md') {
+    if (status === 'approved' && user.roleId === 3) {
       request.status = 'pending';
       await request.save();
-    } else if (status === 'rejected' && user.role === 'md') {
+    } else if (status === 'rejected' && user.roleId === 3) {
       request.status = 'rejected';
       await request.save();
     }
