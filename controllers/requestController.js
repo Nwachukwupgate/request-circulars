@@ -68,6 +68,7 @@ exports.createRequest = async (req, res) => {
 exports.getAllRequests = async (req, res) => {
   try {
     const user = req.user;
+    console.log("user role here", user);
     
     // Extract filter, startDate, and endDate from request query
     const { filter, startDate, endDate } = req.query;
