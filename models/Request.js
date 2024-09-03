@@ -49,6 +49,10 @@ Request.init({
     defaultValue: 'pending',
     allowNull: false,
   },
+  comment: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
   finalStatus: {
     type: DataTypes.ENUM('pending', 'approved', 'rejected'),
     defaultValue: 'pending',

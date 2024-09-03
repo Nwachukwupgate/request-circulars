@@ -11,7 +11,7 @@ const moment = require('moment');
 
 exports.createRequest = async (req, res) => {
   try {
-    const { itemName, itemDescription, amount, dateNeeded, image } = req.body;
+    const { itemName, itemDescription, amount, dateNeeded, image, comment } = req.body;
     const userId = req.user.id;
     let imageUrl = null;
 
@@ -55,7 +55,8 @@ exports.createRequest = async (req, res) => {
       imageUrl, // This will be null if no image was provided
       userId,
       departmentId: user.departmentId,
-      roleId: user.roleId
+      roleId: user.roleId,
+      comment
     });
 
     res.status(201).json({ request, message: 'Request made' });
@@ -64,7 +65,6 @@ exports.createRequest = async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 };
-
 
 exports.getAllRequests = async (req, res) => {
   try {
