@@ -11,7 +11,7 @@ const moment = require('moment');
 
 exports.createRequest = async (req, res) => {
   try {
-    const { itemName, itemDescription, amount, dateNeeded, image, comment } = req.body;
+    const { itemName, itemDescription, amount, dateNeeded, image } = req.body;
     const userId = req.user.id;
     let imageUrl = null;
 
@@ -56,7 +56,6 @@ exports.createRequest = async (req, res) => {
       userId,
       departmentId: user.departmentId,
       roleId: user.roleId,
-      comment
     });
 
     res.status(201).json({ request, message: 'Request made' });
@@ -156,7 +155,7 @@ exports.getRequestById = async (req, res) => {
 
 exports.updateRequestStatus = async (req, res) => {
   const { id } = req.params;
-  const { status } = req.body;
+  const { status, comment } = req.body;
   const validStatuses = ['pending', 'approved', 'rejected', 'paid'];
 
   if (!validStatuses.includes(status)) {
@@ -175,6 +174,7 @@ exports.updateRequestStatus = async (req, res) => {
     }
     if (['md', 'coo', 'cfo'].includes(user.role)) {
       request.status = status;
+      request.comment = comment
       await request.save();
     } else {
       return res.status(403).json({ message: 'Access forbidden' });
