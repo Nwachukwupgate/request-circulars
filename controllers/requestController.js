@@ -182,7 +182,8 @@ exports.updateRequestStatus = async (req, res) => {
     if ([3, 4, 11].includes(user.roleId)) {
       request.status = status;
       if(user.roleId === 3) {
-        request.comment = `${comment} by MD`
+        request.comment = `${comment} by MD`;
+        request.finalStatus = 'approved'
       }
       if(user.roleId === 4) {
         request.comment = `${comment} by COO`
@@ -196,11 +197,19 @@ exports.updateRequestStatus = async (req, res) => {
     }
 
     if (status === 'approved' && user.roleId === 3) {
-      request.status = 'pending';
+      request.status = 'approved';
       await request.save();
     } else if (status === 'rejected' && user.roleId === 3) {
       request.status = 'rejected';
       await request.save();
+    }
+
+    if (user.roleId === 12) {
+      request.accountStatus = status;
+      request.comment = `${comment} by Account HOD`
+      await request.save();
+    } else{
+      return res.status(403).json({ message: 'Access forbidden: Not authorized to approve/reject this request' });
     }
 
     res.status(200).json(request);
