@@ -192,13 +192,22 @@ exports.updateRequestStatus = async (req, res) => {
       if(user.roleId === 3) {
         request.comment = `${comment} by MD`;
         request.finalStatus = 'approved'
-      }
-      if(user.roleId === 4) {
+        request.mdApprovalStatus = status;
+      }else if(user.roleId === 4) {
         request.comment = `${comment} by COO`
-      }
-      if(user.roleId === 11) {
+        request.cooApprovalStatus = status;
+      }else{
         request.comment = `${comment} by CFO`
+        request.cfoApprovalStatus = status;
       }
+      // if(user.roleId === 4) {
+      //   request.comment = `${comment} by COO`
+      //   request.cooApprovalStatus = status;
+      // }
+      // if(user.roleId === 11) {
+      //   request.comment = `${comment} by CFO`
+      //   request.cfoApprovalStatus = status;
+      // }
       await request.save();
     } else {
       return res.status(403).json({ message: 'Access forbidden' });
