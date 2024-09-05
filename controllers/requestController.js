@@ -171,12 +171,20 @@ exports.updateRequestStatus = async (req, res) => {
     }
 
     const user = req.user;
-    if (user.roleId === 10 && request.departmentId !== user.departmentId) {
-      return res.status(403).json({ message: 'Access forbidden: Not authorized to approve/reject this request' });
-    } else{
+    console.log("user.roleId", user.roleId);
+    
+    // Handle HOD-level approval
+    if (user.roleId === 10) {
+      if (request.departmentId !== user.departmentId) {
+        return res.status(403).json({ message: 'Access forbidden: Not authorized to approve/reject this request' });
+      }
+      
+      // Save the HOD approval and comment, then exit
       request.hodApprovalStatus = status;
-      request.comment = `${comment} by HOD`
+      request.comment = `${comment} by HOD`;
       await request.save();
+
+      return res.status(200).json(request);
     }
 
     if ([3, 4, 11].includes(user.roleId)) {
