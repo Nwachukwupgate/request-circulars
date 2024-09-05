@@ -7,8 +7,6 @@ const { decode } = require('base64-arraybuffer');
 const { Op } = require('sequelize');
 const moment = require('moment');
 
-
-
 exports.createRequest = async (req, res) => {
   try {
     const { itemName, itemDescription, amount, dateNeeded, image } = req.body;
@@ -103,6 +101,7 @@ exports.getAllRequests = async (req, res) => {
           { model: Department, as: 'requestDepartment', attributes: ['name'] },
           { model: Role, as: 'role', attributes: ['name'] },
         ],
+        order: [['createdAt', 'DESC']],
       });
     } else if (user.roleId === 10) {
       requests = await Request.findAll({
@@ -112,6 +111,7 @@ exports.getAllRequests = async (req, res) => {
           { model: Department, as: 'requestDepartment', attributes: ['name'] },
           { model: Role, as: 'role', attributes: ['name'] },
         ],
+        order: [['createdAt', 'DESC']],
       });
     } else if (['staff', 'contract'].includes(user.employeeType)) {
       requests = await Request.findAll({
@@ -121,6 +121,7 @@ exports.getAllRequests = async (req, res) => {
           { model: Department, as: 'requestDepartment', attributes: ['name'] },
           { model: Role, as: 'role', attributes: ['name'] },
         ],
+        order: [['createdAt', 'DESC']],
       });
     } else {
       return res.status(403).json({ message: 'Access forbidden' });
@@ -191,9 +192,9 @@ exports.updateRequestStatus = async (req, res) => {
       request.status = status;
       if(user.roleId === 3) {
         request.comment = `${comment} by MD`;
-        request.finalStatus = 'approved'
+        request.finalStatus = status
         request.mdApprovalStatus = status;
-        request.status = 'approved';
+        request.status = status;
         await request.save();
         if (status === 'rejected') {
         request.status = 'rejected';
@@ -206,14 +207,6 @@ exports.updateRequestStatus = async (req, res) => {
         request.comment = `${comment} by CFO`
         request.cfoApprovalStatus = status;
       }
-      // if(user.roleId === 4) {
-      //   request.comment = `${comment} by COO`
-      //   request.cooApprovalStatus = status;
-      // }
-      // if(user.roleId === 11) {
-      //   request.comment = `${comment} by CFO`
-      //   request.cfoApprovalStatus = status;
-      // }
       await request.save();
     } 
    else if (user.roleId === 12) {
