@@ -174,9 +174,25 @@ exports.updateRequestStatus = async (req, res) => {
     if (user.roleId === 10 && request.departmentId !== user.departmentId) {
       return res.status(403).json({ message: 'Access forbidden: Not authorized to approve/reject this request' });
     }
+    if(user.roleId === 10 && request.departmentId === user.departmentId) {
+      request.hodApprovalStatus = status;
+      request.comment = `${comment} by HOD`
+      await request.save();
+    } else {
+      return res.status(403).json({ message: 'Access forbidden' });
+    }
+
     if ([3, 4, 11].includes(user.roleId)) {
       request.status = status;
-      request.comment = comment
+      if(user.roleId === 3) {
+        request.comment = `${comment} by MD`
+      }
+      if(user.roleId === 4) {
+        request.comment = `${comment} by COO`
+      }
+      if(user.roleId === 11) {
+        request.comment = `${comment} by CFO`
+      }
       await request.save();
     } else {
       return res.status(403).json({ message: 'Access forbidden' });
