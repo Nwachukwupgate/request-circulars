@@ -187,12 +187,18 @@ exports.updateRequestStatus = async (req, res) => {
       return res.status(200).json(request);
     }
 
-    if ([3, 4, 11].includes(user.roleId)) {
+    else if ([3, 4, 11].includes(user.roleId)) {
       request.status = status;
       if(user.roleId === 3) {
         request.comment = `${comment} by MD`;
         request.finalStatus = 'approved'
         request.mdApprovalStatus = status;
+        request.status = 'approved';
+        await request.save();
+        if (status === 'rejected') {
+        request.status = 'rejected';
+        await request.save();
+      }
       }else if(user.roleId === 4) {
         request.comment = `${comment} by COO`
         request.cooApprovalStatus = status;
@@ -209,19 +215,8 @@ exports.updateRequestStatus = async (req, res) => {
       //   request.cfoApprovalStatus = status;
       // }
       await request.save();
-    } else {
-      return res.status(403).json({ message: 'Access forbidden' });
-    }
-
-    if (status === 'approved' && user.roleId === 3) {
-      request.status = 'approved';
-      await request.save();
-    } else if (status === 'rejected' && user.roleId === 3) {
-      request.status = 'rejected';
-      await request.save();
-    }
-
-    if (user.roleId === 12) {
+    } 
+   else if (user.roleId === 12) {
       request.accountStatus = status;
       request.comment = `${comment} by Account HOD`
       await request.save();
