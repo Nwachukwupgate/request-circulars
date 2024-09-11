@@ -62,7 +62,7 @@ exports.requestPasswordReset = async (req, res) => {
 
     // Send reset email
     // const resetUrl = `http://your-frontend-url/reset-password?token=${resetToken}`; // Replace with your frontend URL http://localhost:3001/
-    const resetUrl = `http://localhost:3001/change-password?token=${resetToken}`;
+    const resetUrl = `https://app.gmhluxury.com/change-password?token=${resetToken}`;
     const mailOptions = {
       from: 'Tech@gmhluxury.com',
       to: email,
