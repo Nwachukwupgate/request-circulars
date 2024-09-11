@@ -112,7 +112,7 @@ exports.getUserDetails = async (req, res) => {
     // Verify and decode the token to get the user ID
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const userId = decoded.id;
-    console.log("id", userId);
+    // console.log("id", userId);
     
     // Find the user by ID and select only the relevant attributes
     const user = await User.findByPk(userId, {
@@ -131,7 +131,7 @@ exports.getUserDetails = async (req, res) => {
       ],
     });
 
-    console.log("user", user);
+    // console.log("user", user);
     
 
     // If the user is not found, return a 404 error

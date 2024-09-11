@@ -7,7 +7,7 @@ const storage = multer.diskStorage({
 })
 
 const fileFilter = (req, file, cb) => {
-    const allowedFormats = ["image/jpeg", "image/png"]
+    const allowedFormats = ["image/jpeg", "image/png", "pdf"]
 
     if (allowedFormats.includes(file.mimetype)) {
         cb(null, true)
@@ -15,7 +15,7 @@ const fileFilter = (req, file, cb) => {
         const res = {
             status: 400,
             description: 'Bad Request',
-            result: 'Only JPEG and PNG are allowed.'
+            result: 'Only JPEG, PDF and PNG are allowed.'
         }
 
         cb(JSON.stringify(res, null, 2), false)

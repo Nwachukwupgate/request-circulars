@@ -6,6 +6,8 @@ const cloudinary = require('cloudinary').v2;
 const { decode } = require('base64-arraybuffer');
 const { Op } = require('sequelize');
 const moment = require('moment');
+const transporter = require('../config/emailConfig');
+
 
 exports.createRequest = async (req, res) => {
   try {
@@ -66,7 +68,7 @@ exports.createRequest = async (req, res) => {
 exports.getAllRequests = async (req, res) => {
   try {
     const user = req.user;
-    console.log("user role here", user);
+    // console.log("user role here", user);
     
     // Extract filter, startDate, and endDate from request query
     const { filter, startDate, endDate } = req.query;
@@ -170,10 +172,19 @@ exports.updateRequestStatus = async (req, res) => {
     if (!request) {
       return res.status(404).json({ message: 'Request not found' });
     }
+    const {userId, itemName} = request;
+    console.log("userId", userId);
+
+    const requestee = await User.findByPk(userId, {
+      attributes: ['id', 'firstName', 'surname', 'email', 'employeeType']
+    });
+
+    const {email: msgEmail} = requestee;
+    console.log("requestee", requestee);
 
     const user = req.user;
     console.log("user.roleId", user.roleId);
-    
+    console.log("user Request here", request);
     // Handle HOD-level approval
     if (user.roleId === 10) {
       if (request.departmentId !== user.departmentId) {
@@ -184,6 +195,18 @@ exports.updateRequestStatus = async (req, res) => {
       request.hodApprovalStatus = status;
       request.comment = `${comment} by HOD`;
       await request.save();
+
+      const mailOptions = {
+        from: 'Tech@gmhluxury.com',
+        to: msgEmail,
+        subject: 'Request Status',
+        html: `
+          <p>Your request for ${itemName} have been ${status} by your HOD. With this Comment &#39; ${comment} &#39;.</p>
+          <p>Thanks for using this app, See you on your next request. GMH Loves.</p>
+        `,
+      };
+
+      await transporter.sendMail(mailOptions);
 
       return res.status(200).json(request);
     }
@@ -196,16 +219,53 @@ exports.updateRequestStatus = async (req, res) => {
         request.mdApprovalStatus = status;
         request.status = status;
         await request.save();
+
         if (status === 'rejected') {
-        request.status = 'rejected';
-        await request.save();
-      }
+          request.status = 'rejected';
+          await request.save();
+        }
+
+        const mailOptions = {
+          from: 'Tech@gmhluxury.com',
+          to: msgEmail,
+          subject: 'Request Status',
+          html: `
+            <p>Your request for ${itemName} have been ${status} by the MD. With this Comment &#39; ${comment} &#39; .</p>
+            <p>Thanks for using this app, See you on your next request. GMH Loves.</p>
+          `,
+        };
+  
+        await transporter.sendMail(mailOptions);
       }else if(user.roleId === 4) {
         request.comment = `${comment} by COO`
         request.cooApprovalStatus = status;
+
+        const mailOptions = {
+          from: 'Tech@gmhluxury.com',
+          to: msgEmail,
+          subject: 'Request Status',
+          html: `
+            <p>Your request for ${itemName} have been ${status} by the COO. With this Comment &#39; ${comment} &#39; .</p>
+            <p>Thanks for using this app, See you on your next request. GMH Loves.</p>
+          `,
+        };
+  
+        await transporter.sendMail(mailOptions);
       }else{
         request.comment = `${comment} by CFO`
         request.cfoApprovalStatus = status;
+
+        const mailOptions = {
+          from: 'Tech@gmhluxury.com',
+          to: msgEmail,
+          subject: 'Request Status',
+          html: `
+            <p>Your request for ${itemName} have been ${status} by the CFO. With this Comment &#39; ${comment} &#39; .</p>
+            <p>Thanks for using this app, See you on your next request. GMH Loves.</p>
+          `,
+        };
+  
+        await transporter.sendMail(mailOptions);
       }
       await request.save();
     } 
@@ -213,6 +273,18 @@ exports.updateRequestStatus = async (req, res) => {
       request.accountStatus = status;
       request.comment = `${comment} by Account HOD`
       await request.save();
+
+      const mailOptions = {
+        from: 'Tech@gmhluxury.com',
+        to: msgEmail,
+        subject: 'Request Status',
+        html: `
+          <p>Your request for ${itemName} have been ${status} by the Account HOD. With this Comment &#39; ${comment} &#39; .</p>
+          <p>Thanks for using this app, See you on your next request. GMH Loves.</p>
+        `,
+      };
+
+      await transporter.sendMail(mailOptions);
     } else{
       return res.status(403).json({ message: 'Access forbidden: Not authorized to approve/reject this request' });
     }

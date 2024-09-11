@@ -1,22 +1,17 @@
 const nodemailer = require('nodemailer');
-require('dotenv').config();
+const dotenv = require('dotenv');
+
+dotenv.config();
 
 const transporter = nodemailer.createTransport({
-  host: "sandbox.smtp.mailtrap.io",
-  port: 2525,
+  host: "smtppro.zoho.com",
+  secure: true,
+  port: 465,
   auth: {
-    user: "82b53bd78fc540", // Use SendGrid API Key as user
-    pass: "66e09e731e4b28", // No password needed with SendGrid
+    user: process.env.ZOHO_USERNAME,
+    pass: process.env.ZOHO_PASS,
   },
 });
 
-module.exports = transporter;
 
-// var transport = nodemailer.createTransport({
-//   host: "sandbox.smtp.mailtrap.io",
-//   port: 2525,
-//   auth: {
-//     user: "82b53bd78fc540",
-//     pass: "66e09e731e4b28"
-//   }
-// });
+module.exports = transporter;
