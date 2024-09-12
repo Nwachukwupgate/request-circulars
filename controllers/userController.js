@@ -49,7 +49,7 @@ exports.registerUser = async (req, res) => {
 
       // Send email
       const mailOptions = {
-          from: '"GMH Circular/Request" <noreply@gmhluxury.com>',
+          from: 'Tech@gmhluxury.com',
           to: email,
           subject: "Your Login details!",
           html: `
