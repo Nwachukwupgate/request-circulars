@@ -52,11 +52,45 @@ exports.createRequest = async (req, res) => {
       itemDescription,
       amount,
       dateNeeded,
-      imageUrl, // This will be null if no image was provided
+      imageUrl,
       userId,
       departmentId: user.departmentId,
       roleId: user.roleId,
     });
+
+    const hod = await User.findOne({
+      attributes: ['email'],
+      include: [
+        {
+          model: Role,
+          as: 'role',
+          attributes: ['name'],
+          where: {
+            name: 'HOD',
+          },
+        },
+      ],
+      where: { departmentId: user.departmentId },
+    });
+
+    if (hod) {
+      const mailOptions = {
+        from: 'Tech@gmhluxury.com',
+        to: hod.email,
+        subject: 'New Request Created',
+        html: `
+          <p>A new request has been created by ${req.user.firstName} ${req.user.surname}.</p>
+          <p><strong>Item Name:</strong> ${itemName}</p>
+          <p><strong>Description:</strong> ${itemDescription}</p>
+          <p><strong>Amount:</strong> ${amount}</p>
+          <p><strong>Date Needed:</strong> ${dateNeeded}</p>
+          <p>Please review and take appropriate action on the request.</p>
+          <p>Thanks for using this app. GMH Loves.</p>
+        `,
+      };
+
+      await transporter.sendMail(mailOptions);
+    }
 
     res.status(201).json({ request, message: 'Request made' });
   } catch (err) {
@@ -175,16 +209,89 @@ exports.updateRequestStatus = async (req, res) => {
     const {userId, itemName} = request;
     console.log("userId", userId);
 
+    const getExecutiveAndHodEmails = async (departmentId) => {
+      try {
+        const executivesEmails = await User.findAll({
+          attributes: ['email'], 
+          include: [
+            {
+              model: Role,
+              as: 'role', 
+              attributes: ['name'],
+              where: {
+                name: {
+                  [Op.in]: ['COO', 'CFO', 'MD', 'Account HOD'],
+                },
+              },
+            },
+          ],
+        });
+    
+        const hodEmail = await User.findOne({
+          attributes: ['email'],
+          include: [
+            {
+              model: Role,
+              as: 'role',
+              attributes: ['name'],
+              where: {
+                name: 'HOD',
+              },
+            },
+          ],
+          where: { departmentId },
+        });
+    
+        const emailsWithLabels = executivesEmails.map(user => ({
+          email: user.email,
+          role: user.role.name, 
+        }));
+    
+        if (hodEmail) {
+          emailsWithLabels.push({
+            email: hodEmail.email,
+            role: 'HOD', // Add the HOD email with role
+          });
+        }
+    
+        return emailsWithLabels;
+      } catch (error) {
+        console.error('Error fetching emails:', error);
+        throw error;
+      }
+    };
+    
+    const getEmails = async (departmentId) => {
+      try {
+        const emails = await getExecutiveAndHodEmails(departmentId);
+        
+        const mdEmail = emails.find(user => user.role === "MD")?.email;
+        const cooEmail = emails.find(user => user.role === "COO")?.email;
+        const cfoEmail = emails.find(user => user.role === "CFO")?.email;
+        const accountHodEmail = emails.find(user => user.role === "Account HOD")?.email;
+        const hodEmail = emails.find(user => user.role === "HOD")?.email;
+    
+        console.log({ mdEmail, cooEmail, cfoEmail, accountHodEmail, hodEmail });
+        return { mdEmail, cooEmail, cfoEmail, accountHodEmail, hodEmail };
+      } catch (error) {
+        console.error("Error retrieving emails: ", error);
+      }
+    };
+       
     const requestee = await User.findByPk(userId, {
       attributes: ['id', 'firstName', 'surname', 'email', 'employeeType']
     });
 
     const {email: msgEmail} = requestee;
-    console.log("requestee", requestee);
 
     const user = req.user;
-    console.log("user.roleId", user.roleId);
-    console.log("user Request here", request);
+
+    const emails = await getEmails(request.departmentId);
+
+    // Log the CFO email
+    console.log("CFO Email:", emails.cfoEmail);
+    
+
     // Handle HOD-level approval
     if (user.roleId === 10) {
       if (request.departmentId !== user.departmentId) {
@@ -201,12 +308,26 @@ exports.updateRequestStatus = async (req, res) => {
         to: msgEmail,
         subject: 'Request Status',
         html: `
-          <p>Your request for ${itemName} have been ${status} by your HOD. With this Comment &#39; ${comment} &#39;.</p>
+          <p>Your request for ${itemName} has been ${status} by your HOD. With this Comment: &#39; ${comment} &#39;.</p>
           <p>Thanks for using this app, See you on your next request. GMH Loves.</p>
         `,
       };
 
+      const mailCFO = {
+        from: 'Tech@gmhluxury.com',
+        to: emails.cfoEmail,
+        subject: 'Request Action Needed',
+        html: `
+          <p>The request for ${itemName} has been ${status} by the departmental HOD. With this Comment: &#39; ${comment} &#39;. Please review the request on the platform and take action.</p>
+          <p>Thanks for using this app. GMH Loves.</p>
+        `,
+      };
+
       await transporter.sendMail(mailOptions);
+
+      if(request.hodApprovalStatus === "approved") {
+        await transporter.sendMail(mailCFO);
+      }
 
       return res.status(200).json(request);
     }
@@ -234,8 +355,22 @@ exports.updateRequestStatus = async (req, res) => {
             <p>Thanks for using this app, See you on your next request. GMH Loves.</p>
           `,
         };
+
+        const mailAccount = {
+          from: 'Tech@gmhluxury.com',
+          to: emails.accountHodEmail,
+          subject: 'Request Action Needed',
+          html: `
+            <p>The request for ${itemName} has been ${status} by the MD. With this Comment: &#39; ${comment} &#39;. Please review the request on the platform and take action.</p>
+            <p>Thanks for using this app. GMH Loves.</p>
+          `,
+        };
   
         await transporter.sendMail(mailOptions);
+
+        if(request.mdApprovalStatus === "approved") {
+          await transporter.sendMail(mailAccount);
+        }
       }else if(user.roleId === 4) {
         request.comment = `${comment} by COO`
         request.cooApprovalStatus = status;
@@ -249,8 +384,22 @@ exports.updateRequestStatus = async (req, res) => {
             <p>Thanks for using this app, See you on your next request. GMH Loves.</p>
           `,
         };
+
+        const mailMD = {
+          from: 'Tech@gmhluxury.com',
+          to: emails.mdEmail,
+          subject: 'Request Action Needed',
+          html: `
+            <p>The request for ${itemName} has been ${status} by the COO. With this Comment: &#39; ${comment} &#39;. Please review the request on the platform and take action.</p>
+            <p>Thanks for using this app. GMH Loves.</p>
+          `,
+        };
   
         await transporter.sendMail(mailOptions);
+
+        if(request.cooApprovalStatus === "approved") {
+          await transporter.sendMail(mailMD);
+        }
       }else{
         request.comment = `${comment} by CFO`
         request.cfoApprovalStatus = status;
@@ -264,8 +413,22 @@ exports.updateRequestStatus = async (req, res) => {
             <p>Thanks for using this app, See you on your next request. GMH Loves.</p>
           `,
         };
+
+        const mailCOO = {
+          from: 'Tech@gmhluxury.com',
+          to: emails.cooEmail,
+          subject: 'Request Action Needed',
+          html: `
+            <p>The request for ${itemName} has been ${status} by the CFO. With this Comment: &#39; ${comment} &#39;. Please review the request on the platform and take action.</p>
+            <p>Thanks for using this app. GMH Loves.</p>
+          `,
+        };
   
         await transporter.sendMail(mailOptions);
+
+        if(request.cfoApprovalStatus === "approved") {
+          await transporter.sendMail(mailCOO);
+        }
       }
       await request.save();
     } 
@@ -284,7 +447,21 @@ exports.updateRequestStatus = async (req, res) => {
         `,
       };
 
+      const mailAll = {
+        from: 'Tech@gmhluxury.com',
+        to: emails.hodEmail,
+        cc: [emails.mdEmail, emails.cooEmail, emails.cfoEmail, emails.accountHodEmail],
+        subject: 'Request Action Needed',
+        html: `
+          <p>The request for ${itemName} has been ${status} by the HOD of Account. With this Comment: &#39; ${comment} &#39;. This request is now Closed.</p>
+          <p>Thanks for using this app. GMH Loves.</p>
+        `,
+      };
+
       await transporter.sendMail(mailOptions);
+      if(request.accountStatus === "paid") {
+        await transporter.sendMail(mailAll);
+      }
     } else{
       return res.status(403).json({ message: 'Access forbidden: Not authorized to approve/reject this request' });
     }
