@@ -317,6 +317,7 @@ exports.updateRequestStatus = async (req, res) => {
         from: 'Tech@gmhluxury.com',
         to: emails.cfoEmail,
         subject: 'Request Action Needed',
+        cc: emails.cooEmail,
         html: `
           <p>The request for ${itemName} has been ${status} by the departmental HOD. With this Comment: &#39; ${comment} &#39;. Please review the request on the platform and take action.</p>
           <p>Thanks for using this app. GMH Loves.</p>
