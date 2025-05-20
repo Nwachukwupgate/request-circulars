@@ -16,6 +16,8 @@ const sequelize = new Sequelize(process.env.DATABASE_URL, {
 
 module.exports = sequelize;
 
+//npx sequelize-cli migration:generate --name create-response-model
+// npx sequelize-cli db:migrate --config ./config/sequelizeConfig.js
 // const { Sequelize } = require('sequelize');
 // require('dotenv').config();
 

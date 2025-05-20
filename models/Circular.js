@@ -6,16 +6,24 @@ const Circular = sequelize.define('Circular', {
     type: DataTypes.STRING,
     allowNull: false,
   },
-  description: {
+  eventName: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
+  body: {
     type: DataTypes.TEXT,
     allowNull: false,
   },
+  attachment: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
   targetType: {
-    type: DataTypes.ENUM('all', 'department', 'specific'),
+    type: DataTypes.ENUM('company', 'department', 'role', 'individual'),
     allowNull: false,
   },
-  targetId: {
-    type: DataTypes.INTEGER,
+  target: {
+    type: DataTypes.ARRAY(DataTypes.STRING), // e.g. ['HR', 'Finance'] or user IDs
     allowNull: true,
   },
 });

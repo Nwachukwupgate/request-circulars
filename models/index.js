@@ -3,6 +3,7 @@ const User = require('./User');
 const Department = require('./Department');
 const Role = require('./Role');
 const Request = require('./Request');
+const Response = require('./Response');
 
 // Define associations
 
@@ -30,5 +31,6 @@ module.exports = {
   Department,
   Role,
   Request,
+  Response
 };
 
