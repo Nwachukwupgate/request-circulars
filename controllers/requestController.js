@@ -74,6 +74,7 @@ exports.createRequest = async (req, res) => {
     });
 
     if (hod) {
+      console.log("HOD email found:", hod.email);
       const mailOptions = {
         from: 'demorequest@zohomail.com',
         to: hod.email,
