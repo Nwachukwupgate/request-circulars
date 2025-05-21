@@ -8,7 +8,7 @@ exports.sendCircularEmail = async (users, circularData) => {
 
   const sendPromises = users.map(user =>
     transporter.sendMail({
-      from: 'Tech@gmhluxury.com',
+      from: 'demorequest@zohomail.com',
       to: user.email,
       subject: `New Circular: ${title}`,
       html,

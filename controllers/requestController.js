@@ -75,7 +75,7 @@ exports.createRequest = async (req, res) => {
 
     if (hod) {
       const mailOptions = {
-        from: 'Tech@gmhluxury.com',
+        from: 'demorequest@zohomail.com',
         to: hod.email,
         subject: 'New Request Created',
         html: `
@@ -304,7 +304,7 @@ exports.updateRequestStatus = async (req, res) => {
       await request.save();
 
       const mailOptions = {
-        from: 'Tech@gmhluxury.com',
+        from: 'demorequest@zohomail.com',
         to: msgEmail,
         subject: 'Request Status',
         html: `
@@ -314,7 +314,7 @@ exports.updateRequestStatus = async (req, res) => {
       };
 
       const mailCFO = {
-        from: 'Tech@gmhluxury.com',
+        from: 'demorequest@zohomail.com',
         to: emails.cfoEmail,
         subject: 'Request Action Needed',
         cc: emails.cooEmail,
@@ -348,7 +348,7 @@ exports.updateRequestStatus = async (req, res) => {
         }
 
         const mailOptions = {
-          from: 'Tech@gmhluxury.com',
+          from: 'demorequest@zohomail.com',
           to: msgEmail,
           subject: 'Request Status',
           html: `
@@ -358,7 +358,7 @@ exports.updateRequestStatus = async (req, res) => {
         };
 
         const mailAccount = {
-          from: 'Tech@gmhluxury.com',
+          from: 'demorequest@zohomail.com',
           to: emails.accountHodEmail,
           subject: 'Request Action Needed',
           html: `
@@ -377,7 +377,7 @@ exports.updateRequestStatus = async (req, res) => {
         request.cooApprovalStatus = status;
 
         const mailOptions = {
-          from: 'Tech@gmhluxury.com',
+          from: 'demorequest@zohomail.com',
           to: msgEmail,
           subject: 'Request Status',
           html: `
@@ -387,7 +387,7 @@ exports.updateRequestStatus = async (req, res) => {
         };
 
         const mailMD = {
-          from: 'Tech@gmhluxury.com',
+          from: 'demorequest@zohomail.com',
           to: emails.mdEmail,
           subject: 'Request Action Needed',
           html: `
@@ -406,7 +406,7 @@ exports.updateRequestStatus = async (req, res) => {
         request.cfoApprovalStatus = status;
 
         const mailOptions = {
-          from: 'Tech@gmhluxury.com',
+          from: 'demorequest@zohomail.com',
           to: msgEmail,
           subject: 'Request Status',
           html: `
@@ -416,7 +416,7 @@ exports.updateRequestStatus = async (req, res) => {
         };
 
         const mailCOO = {
-          from: 'Tech@gmhluxury.com',
+          from: 'demorequest@zohomail.com',
           to: emails.cooEmail,
           subject: 'Request Action Needed',
           html: `
@@ -439,7 +439,7 @@ exports.updateRequestStatus = async (req, res) => {
       await request.save();
 
       const mailOptions = {
-        from: 'Tech@gmhluxury.com',
+        from: 'demorequest@zohomail.com',
         to: msgEmail,
         subject: 'Request Status',
         html: `
@@ -449,7 +449,7 @@ exports.updateRequestStatus = async (req, res) => {
       };
 
       const mailAll = {
-        from: 'Tech@gmhluxury.com',
+        from: 'demorequest@zohomail.com',
         to: emails.hodEmail,
         cc: [emails.mdEmail, emails.cooEmail, emails.cfoEmail, emails.accountHodEmail],
         subject: 'Request Action Needed',

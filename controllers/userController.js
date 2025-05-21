@@ -49,7 +49,7 @@ exports.registerUser = async (req, res) => {
 
       // Send email
       const mailOptions = {
-          from: 'Tech@gmhluxury.com',
+          from: 'demorequest@zohomail.com',
           to: email,
           subject: "Your Login details!",
           html: `
