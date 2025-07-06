@@ -4,83 +4,74 @@ const sequelize = require('../config/sequelizeConfig');
 class Request extends Model {}
 
 Request.init({
-  itemName: {
-    type: DataTypes.STRING,
+  requestType: {
+    type: DataTypes.ENUM(
+      'financial',
+      'it_support',
+      'leave_hr',
+      'procurement',
+      'general_admin'
+    ),
     allowNull: false,
   },
-  itemDescription: {
-    type: DataTypes.TEXT,
-    allowNull: false,
-  },
-  amount: {
-    type: DataTypes.FLOAT,
-    allowNull: false,
-  },
-  dateNeeded: {
-    type: DataTypes.DATE,
-    allowNull: false,
-  },
-  imageUrl: {
-    type: DataTypes.STRING,
-    allowNull: true,
-  },
-  hodApprovalStatus: {
-    type: DataTypes.ENUM('pending', 'approved', 'rejected'),
-    defaultValue: 'pending',
-    allowNull: false,
-  },
-  cfoApprovalStatus: { // Add this field
-    type: DataTypes.ENUM('pending', 'approved', 'rejected'),
-    allowNull: true,
-    defaultValue: 'pending', // Default value if not provided
-  },
-  cooApprovalStatus: {
-    type: DataTypes.ENUM('pending', 'approved', 'rejected'),
-    defaultValue: 'pending',
-    allowNull: false,
-  },
-  mdApprovalStatus: {
-    type: DataTypes.ENUM('pending', 'approved', 'rejected'),
-    defaultValue: 'pending',
-    allowNull: false,
-  },
-  accountStatus: {
-    type: DataTypes.ENUM('pending', 'paid'),
-    defaultValue: 'pending',
-    allowNull: false,
-  },
-  comment: {
-    type: DataTypes.STRING,
-    allowNull: true,
-  },
+
+  title: DataTypes.STRING,
+  description: DataTypes.TEXT,
+  dateNeeded: DataTypes.DATE,
+  attachment: DataTypes.STRING,
+
+  // Financial
+  amount: DataTypes.FLOAT,
+  vendor: DataTypes.STRING,
+  paymentMethod: DataTypes.STRING,
+  supportingDocuments: DataTypes.STRING,
+
+  // IT Support
+  issueTitle: DataTypes.STRING,
+  urgencyLevel: DataTypes.ENUM('low', 'medium', 'high'),
+  deviceName: DataTypes.STRING,
+  location: DataTypes.STRING,
+  requestedItem: DataTypes.STRING,
+
+  // Leave / HR
+  employeeName: DataTypes.STRING,
+  leaveType: DataTypes.STRING,
+  startDate: DataTypes.DATE,
+  endDate: DataTypes.DATE,
+  reason: DataTypes.TEXT,
+  supervisorName: DataTypes.STRING,
+
+  // Procurement
+  itemName: DataTypes.STRING,
+  quantity: DataTypes.INTEGER,
+  preferredVendor: DataTypes.STRING,
+  expectedDeliveryDate: DataTypes.DATE,
+  justification: DataTypes.TEXT,
+
+  // General Admin
+  requestTitle: DataTypes.STRING,
+  department: DataTypes.STRING,
+
   finalStatus: {
     type: DataTypes.ENUM('pending', 'approved', 'rejected'),
     defaultValue: 'pending',
     allowNull: false,
   },
+
+  comment: DataTypes.STRING,
+
+  // Foreign Keys
   userId: {
     type: DataTypes.INTEGER,
     allowNull: false,
-    references: {
-      model: 'Users',
-      key: 'id',
-    },
   },
   departmentId: {
     type: DataTypes.INTEGER,
     allowNull: false,
-    references: {
-      model: 'Departments',
-      key: 'id',
-    },
   },
   roleId: {
     type: DataTypes.INTEGER,
     allowNull: false,
-    references: {
-      model: 'Roles',
-      key: 'id',
-    },
   },
 }, {
   sequelize,

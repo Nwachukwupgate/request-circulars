@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { User } = require('../models'); // Adjust the path as necessary
+const { Role } = require('../models'); // Adjust the path as necessary
 require('dotenv').config();
 
 module.exports = async (req, res, next) => {
@@ -21,8 +22,15 @@ module.exports = async (req, res, next) => {
 
     // Correctly use `id` to fetch user details from the token
     const user = await User.findOne({
-      where: { id: decoded.id }, // Use `id` instead of `userId`
-      attributes: ['id', 'firstName', 'surname', 'email', 'roleId', 'departmentId', 'employeeType'], // Include necessary fields
+      where: { id: decoded.id },
+      attributes: ['id', 'firstName', 'surname', 'email', 'roleId', 'departmentId', 'employeeType'],
+      include: [
+        {
+          model: Role,
+          attributes: ['name'],
+          as: 'role' 
+        }
+      ]
     });
     // console.log("user authenticate", user);
     

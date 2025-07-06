@@ -182,4 +182,30 @@ exports.getAllEmployees = async (req, res) => {
   }
 };
 
+exports.getEveryEmployee = async (req, res) => {
+  try {
+    const employees = await User.findAll({
+      attributes: ['id', 'firstName', 'surname', 'email', 'employeeType'],
+      include: [
+        {
+          model: Department,
+          as: 'department', // Ensure this alias matches your association in the User model
+          attributes: ['id', 'name'],
+        },
+        {
+          model: Role,
+          as: 'role', // Ensure this alias matches your association in the User model
+          attributes: ['id', 'name'],
+        },
+      ],
+      order: [['createdAt', 'DESC']], // Order by creation date, newest first
+    });
+
+    res.status(200).json({ employees });
+  } catch (error) {
+    console.error('Error fetching employees:', error);
+    res.status(500).json({ error: 'An error occurred while fetching employees' });
+  }
+};
+
 
