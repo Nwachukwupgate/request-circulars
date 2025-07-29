@@ -3,6 +3,7 @@ const Request = require('../models/Request');
 const Circular = require('../models/Circular');
 const Department = require('../models/Department');
 const DailyStats = require('../models/DailyStats')
+const getDashboardData = require('../utils/dashboard');
 
 exports.getData = async (req, res) => {
     try {
@@ -82,3 +83,17 @@ exports.getData = async (req, res) => {
       });
     }
   };
+
+exports.getDashboard = async (req, res) => {
+  try {
+    const user = req.user; // from auth middleware
+    const { period } = req.query;
+
+    const data = await getDashboardData(user, period || 'monthly');
+
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error('Dashboard error:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};

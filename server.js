@@ -1,6 +1,7 @@
 const dotenv = require('dotenv');
 dotenv.config();
 const express = require('express');
+require('./cron/kpiCronJobs');
 const jwt = require('jsonwebtoken');
 const User = require('./models/User');
 const sequelize = require('./config/sequelizeConfig');
@@ -30,7 +31,8 @@ const circularRoutes = require('./routes/circulars');
 const departmentRoutes = require('./routes/departments');
 const roleRoutes = require('./routes/roles');
 const requestRoutes = require('./routes/requests');
-const dataRoutes = require('./routes/data')
+const dataRoutes = require('./routes/data');
+const kpiRoutes = require('./routes/kpi')
 
 app.use('/uploads', express.static('uploads'));
 app.use('/api/auth', authRoutes);
@@ -40,6 +42,7 @@ app.use('/api/departments', departmentRoutes);
 app.use('/api/roles', roleRoutes);
 app.use('/api/requests', requestRoutes);
 app.use('/api/data', dataRoutes);
+app.use('/api/kpi', kpiRoutes)
 
 async function generateTokenForUser(email, password) {
   try {

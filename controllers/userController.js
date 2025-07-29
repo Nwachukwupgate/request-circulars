@@ -7,6 +7,10 @@ const transporter = require('../config/emailConfig');
 const { generatePassword } = require('../utils/emailTemplate');
 const sendEmail = require('../utils/sendEmail')
 
+const getInitials = (firstName, surname) => {
+  return `${firstName[0]}${surname[0]}`.toUpperCase();
+};
+
 exports.registerUser = async (req, res) => {
   const { firstName, surname, email, departmentId, roleId, employeeType } = req.body;
 
@@ -208,4 +212,46 @@ exports.getEveryEmployee = async (req, res) => {
   }
 };
 
+exports.getAccessibleUsers = async (req, res) => {
+  try {
+    const { id, role, departmentId } = req.user;
+    const roleName = role.name.toLowerCase();
+
+    let users;
+
+    if (roleName === 'hod') {
+      // HOD sees only users in their department
+      users = await User.findAll({
+        where: { departmentId },
+        include: [{ model: Department, as: 'department', attributes: ['name'] }]
+      });
+    } else {
+      // Need to fetch department name to check for "executive"
+      const userWithDept = await User.findByPk(id, {
+        include: [{ model: Department, as: 'department', attributes: ['name'] }]
+      });
+
+      if (!userWithDept || !userWithDept.department || userWithDept.department.name.toLowerCase() !== 'executive') {
+        return res.status(403).json({ message: 'Access denied. You must be an HOD or in the Executive department.' });
+      }
+
+      // Executive sees all users
+      users = await User.findAll({
+        include: [{ model: Department, as: 'department', attributes: ['name'] }]
+      });
+    }
+
+    const formatted = users.map(user => ({
+      id: user.id,
+      name: `${user.firstName} ${user.surname}`,
+      department: user.department?.name || 'N/A',
+      avatar: getInitials(user.firstName, user.surname)
+    }));
+
+    return res.status(200).json(formatted);
+  } catch (error) {
+    console.error('Error fetching accessible users:', error);
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+};
 

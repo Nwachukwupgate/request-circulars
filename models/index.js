@@ -5,6 +5,11 @@ const Role = require('./Role');
 const Request = require('./Request');
 const Response = require('./Response');
 const RequestApprover = require('./RequestApprover');
+const KPITemplate = require('./KPITemplate');
+const KPIAssignment = require('./KPIAssignment');
+const KPIReport = require('./KPIReport');
+const KPIFeedback = require('./KPIFeedback');
+const RecommendedResource = require('./RecommendedResource');
 
 // Define associations
 
@@ -32,6 +37,35 @@ RequestApprover.belongsTo(Request, { foreignKey: 'requestId' });
 RequestApprover.belongsTo(Role, { foreignKey: 'roleId' });
 RequestApprover.belongsTo(User, { foreignKey: 'userId', as: 'user' });
 
+// KPITemplate belongs to Department
+KPITemplate.belongsTo(Department, { foreignKey: 'departmentId' });
+Department.hasMany(KPITemplate, { foreignKey: 'departmentId' });
+
+// KPITemplate created by User (Admin/HoD)
+KPITemplate.belongsTo(User, { foreignKey: 'createdBy', as: 'creator' });
+
+// KPIAssignment relations
+KPIAssignment.belongsTo(User, { foreignKey: 'staffId', as: 'staff' });
+KPIAssignment.belongsTo(KPITemplate, { foreignKey: 'kpiTemplateId' });
+User.hasMany(KPIAssignment, { foreignKey: 'staffId' });
+
+// KPIReport relations
+KPIReport.belongsTo(User, { foreignKey: 'staffId', as: 'staff' });
+KPIReport.belongsTo(KPITemplate, { foreignKey: 'kpiTemplateId' });
+User.hasMany(KPIReport, { foreignKey: 'staffId' });
+
+// KPIFeedback
+KPIFeedback.belongsTo(KPIReport, { foreignKey: 'reportId' });
+KPIReport.hasOne(KPIFeedback, { foreignKey: 'reportId' });
+
+KPITemplate.hasMany(RecommendedResource, { foreignKey: 'suggestedForKpiId', as: 'resources' });
+RecommendedResource.belongsTo(KPITemplate, { foreignKey: 'suggestedForKpiId', as: 'kpi' });
+
+Department.hasMany(RecommendedResource, { foreignKey: 'suggestedForDepartmentId', as: 'departmentResources' });
+Role.hasMany(RecommendedResource, { foreignKey: 'suggestedForRoleId', as: 'roleResources' });
+
+
+
 module.exports = {
   sequelize,
   User,
@@ -39,6 +73,10 @@ module.exports = {
   Role,
   Request,
   Response,
-  RequestApprover
+  RequestApprover,
+  KPITemplate,
+  KPIAssignment,
+  KPIReport,
+  KPIFeedback
 };
 
