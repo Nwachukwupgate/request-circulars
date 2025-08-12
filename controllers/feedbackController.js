@@ -1,115 +1,382 @@
-const axios = require('axios');
-const KPIReport = require('../models/KPIReport');
-const KPITemplate = require('../models/KPITemplate');
-const KPIFeedback = require('../models/KPIFeedback');
-const { recommendResources } = require('../utils/recommendResources');
-const RecommendedResource = require('../models/RecommendedResource');
-const getAIRecommendations = require('../utils/recommendation');
+const { KPIAssignment, KPITemplate, KPIReport, KPIFeedback, User, AIInsight, RecommendedResource, Department, Role } = require('../models');
+const ollamaService = require('../services/OllamaService')
+const { Op } = require('sequelize');
 
-// Generate system feedback using local LLM (Ollama)
-async function generateSystemFeedback({ actual, target, kpiDescription }) {
-  const prompt = `The employee was assigned a KPI with a target of ${target} and achieved ${actual}. The KPI is described as: "${kpiDescription}". Provide brief, constructive feedback.`;
-
+// Generate AI insights for a KPI assignment
+exports.generateKPIInsights = async (req, res) => {
   try {
-    const response = await axios.post('http://localhost:11434/api/generate', {
-      model: 'mistral',
-      prompt,
-      stream: false,
+    const { userId, kpiAssignmentId } = req.params;
+    // const userId = req.user.id;
+    console.log('Generating insights for KPI assignment:', kpiAssignmentId, 'User ID:', userId);
+
+    // Fetch comprehensive KPI data
+    const kpiAssignment = await KPIAssignment.findOne({
+      where: { id: kpiAssignmentId, staffId: userId },
+      include: [
+        {
+          model: KPITemplate,
+          include: [{ model: User, as: 'creator', attributes: ['firstName', 'surname'] }]
+        },
+        { model: User, as: 'staff', attributes: ['firstName', 'surname', 'email'] }
+      ]
     });
 
-    return response.data.response.trim();
-  } catch (err) {
-    console.error('LLM Feedback Error:', err.message);
-    return 'Unable to generate feedback at this time.';
-  }
-}
-
-// POST KPI Feedback (with auto AI feedback)
-exports.createFeedback = async (req, res) => {
-  const { reportId, managerComment, recommendation } = req.body;
-
-  try {
-    const report = await KPIReport.findByPk(reportId, {
-      include: [KPITemplate],
-    });
-
-    if (!report) {
-      return res.status(404).json({ error: 'KPI Report not found' });
+    if (!kpiAssignment) {
+      return res.status(404).json({ message: 'KPI assignment not found' });
     }
 
-    const { actualValue, kpiTemplateId } = report;
-    const template = await KPITemplate.findByPk(kpiTemplateId);
-
-    const systemFeedback = await generateSystemFeedback({
-      actual: actualValue,
-      target: report.targetValue || 0,
-      kpiDescription: template.description || template.title,
+    // Get reports and feedback
+    const reports = await KPIReport.findAll({
+      where: { kpiAssignmentId },
+      order: [['reportDate', 'DESC']],
+      limit: 10
     });
 
-    const feedback = await KPIFeedback.create({
-      reportId,
-      systemFeedback,
-      managerComment,
-      recommendation,
+    const feedbacks = await KPIFeedback.findAll({
+      where: { reportId: { [Op.in]: reports.map(r => r.id) } }
     });
 
-    res.status(201).json(feedback);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Server error' });
+    // Get user profile for better recommendations
+    const userProfile = await User.findByPk(userId, {
+      include: [
+        { model: Department, as: 'department', attributes: ['name'] },
+        { model: Role, as: 'role', attributes: ['name'] }
+      ]
+    });
+
+    // Prepare data for AI analysis
+    const kpiData = {
+      assignment: kpiAssignment,
+      template: kpiAssignment.KPITemplate,
+      reports,
+      feedbacks,
+      currentValue: reports.length > 0 ? reports[0].actualValue : 0,
+      targetValue: kpiAssignment.targetValue,
+      dueDate: kpiAssignment.dueDate
+    };
+
+    // Generate AI insights
+    const performanceAnalysis = await ollamaService.analyzeKPIPerformance(kpiData);
+    const resourceRecommendations = await ollamaService.generateResourceRecommendations(
+      kpiData, 
+      {
+        department: userProfile.department?.name,
+        role: userProfile.Role?.name
+      }
+    );
+    const improvementSuggestions = await ollamaService.generateImprovementSuggestions(kpiData, feedbacks);
+
+    // Save insights to database
+    const insight = await AIInsight.create({
+      kpiAssignmentId,
+      staffId: userId,
+      insightType: 'performance_analysis',
+      predictionData: {
+        completionProbability: performanceAnalysis?.completionProbability,
+        predictedCompletion: performanceAnalysis?.predictedCompletion,
+        riskLevel: performanceAnalysis?.riskLevel
+      },
+      analysisResult: performanceAnalysis?.analysis,
+      recommendations: resourceRecommendations,
+      confidenceScore: performanceAnalysis?.confidenceScore,
+      riskLevel: performanceAnalysis?.riskLevel,
+      actionItems: improvementSuggestions
+    });
+
+    // Save recommended resources
+    if (resourceRecommendations && Array.isArray(resourceRecommendations)) {
+      for (const resource of resourceRecommendations) {
+        await RecommendedResource.create({
+          title: resource.title,
+          description: resource.description,
+          url: resource.url || '#',
+          type: resource.type,
+          category: resource.category,
+          estimatedDuration: resource.estimatedDuration,
+          priority: resource.priority,
+          tags: resource.tags,
+          suggestedForKpiId: kpiAssignment.kpiTemplateId,
+          suggestedForUserId: userId,
+          aiGenerated: true,
+          systemRecommended: true
+        });
+      }
+    }
+
+    res.json({
+      insights: insight,
+      performanceAnalysis,
+      resourceRecommendations,
+      improvementSuggestions,
+      message: 'AI insights generated successfully'
+    });
+
+  } catch (error) {
+    console.error('Error generating KPI insights:', error);
+    res.status(500).json({ message: 'Failed to generate insights', error: error.message });
   }
 };
 
-exports.getRecommendedResources = async (req, res) => {
-  const { feedbackId } = req.params;
-
+// Get daily reminder for user
+exports.getDailyReminder = async (req, res) => {
   try {
-    const feedback = await KPIFeedback.findByPk(feedbackId);
+    const userId = req.user.id;
 
-    if (!feedback || !feedback.systemFeedback) {
-      return res.status(404).json({ error: 'Feedback not found or empty' });
+    // Get active KPI assignments
+    const activeKPIs = await KPIAssignment.findAll({
+      where: { 
+        staffId: userId, 
+        status: { [Op.in]: ['pending', 'in_progress'] }
+      },
+      include: [{ model: KPITemplate }],
+      order: [['dueDate', 'ASC']]
+    });
+
+    if (activeKPIs.length === 0) {
+      return res.json({ 
+        reminder: "Great job! You're all caught up with your KPIs. Keep up the excellent work!",
+        kpis: []
+      });
     }
 
-    const allResources = await RecommendedResource.findAll();
-    const suggestions = await recommendResources(feedback.systemFeedback, allResources);
+    // Focus on the most urgent KPI
+    const urgentKPI = activeKPIs[0];
+    
+    // Get latest insight
+    const latestInsight = await AIInsight.findOne({
+      where: { kpiAssignmentId: urgentKPI.id },
+      order: [['createdAt', 'DESC']]
+    });
 
-    res.status(200).json(suggestions);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Recommendation failed' });
+    // Get recent reports
+    const reports = await KPIReport.findAll({
+      where: { kpiAssignmentId: urgentKPI.id },
+      order: [['reportDate', 'DESC']],
+      limit: 3
+    });
+
+    const kpiData = {
+      assignment: urgentKPI,
+      template: urgentKPI.KPITemplate,
+      currentValue: reports.length > 0 ? reports[0].actualValue : 0,
+      targetValue: urgentKPI.targetValue,
+      dueDate: urgentKPI.dueDate
+    };
+
+    const reminder = await ollamaService.generateDailyReminder(kpiData, latestInsight);
+
+    res.json({
+      reminder,
+      urgentKPI: {
+        id: urgentKPI.id,
+        title: urgentKPI.KPITemplate.title,
+        progress: reports.length > 0 ? (reports[0].actualValue / urgentKPI.targetValue) * 100 : 0,
+        daysUntilDue: Math.ceil((new Date(urgentKPI.dueDate) - new Date()) / (1000 * 60 * 60 * 24)),
+        riskLevel: latestInsight?.riskLevel || 'medium'
+      },
+      totalActiveKPIs: activeKPIs.length
+    });
+
+  } catch (error) {
+    console.error('Error generating daily reminder:', error);
+    res.status(500).json({ message: 'Failed to generate reminder', error: error.message });
   }
 };
 
-exports.giveFeedback = async (req, res) => {
+// Get personalized recommendations for user
+exports.getPersonalizedRecommendations = async (req, res) => {
   try {
-    const { reportId, systemFeedback, managerComment, recommendation } = req.body;
+    const userId = req.user.id;
+    const { kpiAssignmentId, limit = 10 } = req.query;
 
-    const report = await KPIReport.findByPk(reportId);
-    if (!report) return res.status(404).json({ success: false, message: 'Report not found' });
+    let whereClause = {
+      [Op.or]: [
+        { suggestedForUserId: userId },
+        { systemRecommended: true }
+      ],
+      isActive: true
+    };
 
-    const feedback = await KPIFeedback.create({
-      reportId,
-      systemFeedback,
-      managerComment,
-      recommendation,
-    });
+    if (kpiAssignmentId) {
+      const kpiAssignment = await KPIAssignment.findByPk(kpiAssignmentId);
+      if (kpiAssignment) {
+        whereClause[Op.or].push({ suggestedForKpiId: kpiAssignment.kpiTemplateId });
+      }
+    }
 
-    // AI Recommendation trigger
-    const aiSuggestions = await getAIRecommendations({
-      feedback,
-      kpiTemplateId: report.kpiTemplateId,
-      departmentId: req.user.departmentId,
-      roleId: req.user.roleId,
+    const recommendations = await RecommendedResource.findAll({
+      where: whereClause,
+      order: [
+        ['priority', 'DESC'],
+        ['aiGenerated', 'DESC'],
+        ['createdAt', 'DESC']
+      ],
+      limit: parseInt(limit)
     });
 
     res.json({
-      success: true,
-      message: 'Feedback submitted',
-      data: feedback,
-      aiRecommendations: aiSuggestions,
+      recommendations,
+      count: recommendations.length
     });
+
   } catch (error) {
-    console.error('Feedback error:', error);
-    res.status(500).json({ success: false, message: 'Server error' });
+    console.error('Error fetching recommendations:', error);
+    res.status(500).json({ message: 'Failed to fetch recommendations', error: error.message });
   }
+};
+
+// Get predictive analysis for KPI completion
+exports.getPredictiveAnalysis = async (req, res) => {
+  try {
+    const { kpiAssignmentId } = req.params;
+    const userId = req.user.id;
+
+    // Get KPI data
+    const kpiAssignment = await KPIAssignment.findOne({
+      where: { id: kpiAssignmentId, staffId: userId },
+      include: [{ model: KPITemplate }]
+    });
+
+    if (!kpiAssignment) {
+      return res.status(404).json({ message: 'KPI assignment not found' });
+    }
+
+    // Get historical reports
+    const reports = await KPIReport.findAll({
+      where: { kpiAssignmentId },
+      order: [['reportDate', 'ASC']]
+    });
+
+    if (reports.length < 2) {
+      return res.json({
+        message: 'Insufficient data for prediction. Need at least 2 reports.',
+        canPredict: false
+      });
+    }
+
+    // Calculate trend and velocity
+    const currentValue = reports[reports.length - 1].actualValue;
+    const progressData = reports.map((report, index) => ({
+      period: index + 1,
+      value: report.actualValue,
+      date: report.reportDate
+    }));
+
+    // Simple linear regression for trend
+    const n = progressData.length;
+    const sumX = progressData.reduce((sum, point) => sum + point.period, 0);
+    const sumY = progressData.reduce((sum, point) => sum + point.value, 0);
+    const sumXY = progressData.reduce((sum, point) => sum + (point.period * point.value), 0);
+    const sumXX = progressData.reduce((sum, point) => sum + (point.period * point.period), 0);
+
+    const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
+    const intercept = (sumY - slope * sumX) / n;
+
+    // Predict future values
+    const daysUntilDue = Math.ceil((new Date(kpiAssignment.dueDate) - new Date()) / (1000 * 60 * 60 * 24));
+    const periodsUntilDue = Math.ceil(daysUntilDue / 30); // Assuming monthly reporting
+    const predictedValue = slope * (n + periodsUntilDue) + intercept;
+
+    const completionProbability = Math.min(100, Math.max(0, (predictedValue / kpiAssignment.targetValue) * 100));
+
+    // Risk assessment
+    let riskLevel = 'low';
+    if (completionProbability < 50) riskLevel = 'critical';
+    else if (completionProbability < 70) riskLevel = 'high';
+    else if (completionProbability < 85) riskLevel = 'medium';
+
+    const analysis = {
+      canPredict: true,
+      currentProgress: (currentValue / kpiAssignment.targetValue) * 100,
+      predictedFinalValue: predictedValue,
+      completionProbability,
+      riskLevel,
+      trend: slope > 0 ? 'improving' : slope < 0 ? 'declining' : 'stable',
+      averageProgressRate: slope,
+      daysUntilDue,
+      recommendedActions: generateRecommendedActions(completionProbability, riskLevel, daysUntilDue),
+      progressData
+    };
+
+    res.json(analysis);
+
+  } catch (error) {
+    console.error('Error generating predictive analysis:', error);
+    res.status(500).json({ message: 'Failed to generate prediction', error: error.message });
+  }
+};
+
+// Track resource usage
+exports.trackResourceUsage = async (req, res) => {
+  try {
+    const { resourceId } = req.params;
+    const { rating, feedback } = req.body;
+
+    const resource = await RecommendedResource.findByPk(resourceId);
+    if (!resource) {
+      return res.status(404).json({ message: 'Resource not found' });
+    }
+
+    // Update usage count
+    await resource.increment('usageCount');
+
+    // Update rating if provided
+    if (rating) {
+      const currentRating = resource.avgRating || 0;
+      const currentCount = resource.usageCount;
+      const newAvgRating = ((currentRating * (currentCount - 1)) + rating) / currentCount;
+      
+      await resource.update({ avgRating: newAvgRating });
+    }
+
+    res.json({ message: 'Usage tracked successfully' });
+
+  } catch (error) {
+    console.error('Error tracking resource usage:', error);
+    res.status(500).json({ message: 'Failed to track usage', error: error.message });
+  }
+};
+
+function generateRecommendedActions(probability, riskLevel, daysUntilDue) {
+  const actions = [];
+
+  if (riskLevel === 'critical') {
+    actions.push(
+      'Immediate intervention required - schedule urgent meeting with manager',
+      'Reallocate resources and prioritize this KPI',
+      'Consider adjusting timeline or targets if feasible'
+    );
+  } else if (riskLevel === 'high') {
+    actions.push(
+      'Increase reporting frequency to weekly',
+      'Seek additional support or resources',
+      'Review and optimize current processes'
+    );
+  } else if (riskLevel === 'medium') {
+    actions.push(
+      'Monitor progress closely',
+      'Identify potential bottlenecks early',
+      'Consider skill development opportunities'
+    );
+  } else {
+    actions.push(
+      'Maintain current pace',
+      'Share successful strategies with team',
+      'Look for optimization opportunities'
+    );
+  }
+
+  if (daysUntilDue < 14) {
+    actions.push('Focus on high-impact activities only');
+  }
+
+  return actions;
+}
+
+module.exports = {
+  generateKPIInsights: exports.generateKPIInsights,
+  getDailyReminder: exports.getDailyReminder,
+  getPersonalizedRecommendations: exports.getPersonalizedRecommendations,
+  getPredictiveAnalysis: exports.getPredictiveAnalysis,
+  trackResourceUsage: exports.trackResourceUsage
 };

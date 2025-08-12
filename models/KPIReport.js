@@ -12,6 +12,10 @@ KPIReport.init({
     type: DataTypes.INTEGER,
     allowNull: false,
   },
+  kpiAssignmentId: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+  },
   actualValue: {
     type: DataTypes.FLOAT,
     allowNull: false,

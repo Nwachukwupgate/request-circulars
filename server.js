@@ -33,6 +33,7 @@ const roleRoutes = require('./routes/roles');
 const requestRoutes = require('./routes/requests');
 const dataRoutes = require('./routes/data');
 const kpiRoutes = require('./routes/kpi')
+const feedbackRoutes = require('./routes/feedback');
 
 app.use('/uploads', express.static('uploads'));
 app.use('/api/auth', authRoutes);
@@ -42,7 +43,8 @@ app.use('/api/departments', departmentRoutes);
 app.use('/api/roles', roleRoutes);
 app.use('/api/requests', requestRoutes);
 app.use('/api/data', dataRoutes);
-app.use('/api/kpi', kpiRoutes)
+app.use('/api/kpi', kpiRoutes);
+app.use('/api/feedback', feedbackRoutes);
 
 async function generateTokenForUser(email, password) {
   try {

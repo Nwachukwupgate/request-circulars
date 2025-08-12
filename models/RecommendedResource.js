@@ -17,12 +17,32 @@ RecommendedResource.init({
     allowNull: false,
   },
   type: {
-    type: DataTypes.ENUM('course', 'article', 'book', 'video', 'tool', 'other'),
+    type: DataTypes.ENUM('course', 'article', 'book', 'video', 'tool', 'podcast', 'tutorial', 'webinar', 'other'),
     allowNull: false,
+  },
+  category: {
+    type: DataTypes.STRING, // e.g., 'time-management', 'technical-skills', 'communication'
+    allowNull: true,
+  },
+  difficulty: {
+    type: DataTypes.ENUM('beginner', 'intermediate', 'advanced'),
+    allowNull: true,
+  },
+  estimatedDuration: {
+    type: DataTypes.STRING, // e.g., '2 hours', '1 week', '30 minutes'
+    allowNull: true,
+  },
+  priority: {
+    type: DataTypes.ENUM('high', 'medium', 'low'),
+    defaultValue: 'medium',
+  },
+  tags: {
+    type: DataTypes.JSON, // Array of tags for better matching
+    allowNull: true,
   },
   suggestedForKpiId: {
     type: DataTypes.INTEGER,
-    allowNull: true, // Optional - can be tied to a KPI Template
+    allowNull: true,
   },
   suggestedForDepartmentId: {
     type: DataTypes.INTEGER,
@@ -32,14 +52,38 @@ RecommendedResource.init({
     type: DataTypes.INTEGER,
     allowNull: true,
   },
+  suggestedForUserId: {
+    type: DataTypes.INTEGER,
+    allowNull: true, // Personalized recommendations
+  },
   systemRecommended: {
     type: DataTypes.BOOLEAN,
     defaultValue: false,
   },
-  createdBy: {
-    type: DataTypes.INTEGER, // User ID of admin/HOD who created it
+  aiGenerated: {
+    type: DataTypes.BOOLEAN,
+    defaultValue: false,
+  },
+  effectiveness: {
+    type: DataTypes.FLOAT, // Track how effective this resource is (0-5)
     allowNull: true,
   },
+  usageCount: {
+    type: DataTypes.INTEGER,
+    defaultValue: 0,
+  },
+  avgRating: {
+    type: DataTypes.FLOAT,
+    allowNull: true,
+  },
+  createdBy: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+  },
+  isActive: {
+    type: DataTypes.BOOLEAN,
+    defaultValue: true,
+  }
 }, {
   sequelize,
   modelName: 'RecommendedResource',

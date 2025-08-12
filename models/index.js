@@ -10,6 +10,7 @@ const KPIAssignment = require('./KPIAssignment');
 const KPIReport = require('./KPIReport');
 const KPIFeedback = require('./KPIFeedback');
 const RecommendedResource = require('./RecommendedResource');
+const AIInsight = require('./AIInsight');
 
 // Define associations
 
@@ -64,6 +65,22 @@ RecommendedResource.belongsTo(KPITemplate, { foreignKey: 'suggestedForKpiId', as
 Department.hasMany(RecommendedResource, { foreignKey: 'suggestedForDepartmentId', as: 'departmentResources' });
 Role.hasMany(RecommendedResource, { foreignKey: 'suggestedForRoleId', as: 'roleResources' });
 
+KPIAssignment.hasMany(KPIReport, {foreignKey: 'kpiAssignmentId', as: 'KPIReports'});
+KPIReport.belongsTo(KPIAssignment, {foreignKey: 'kpiAssignmentId', as: 'kpiAssignment'});
+
+// AIInsight associations
+AIInsight.belongsTo(KPIAssignment, { foreignKey: 'kpiAssignmentId', as: 'kpiAssignment' });
+KPIAssignment.hasMany(AIInsight, { foreignKey: 'kpiAssignmentId', as: 'aiInsights' });
+
+
+// RecommendedResource associations
+RecommendedResource.belongsTo(User, { foreignKey: 'suggestedForUserId', as: 'suggestedUser' });
+User.hasMany(RecommendedResource, { foreignKey: 'suggestedForUserId', as: 'userRecommendations' });
+
+AIInsight.belongsTo(User, { foreignKey: 'staffId', as: 'staff' });
+AIInsight.belongsTo(KPIAssignment, { foreignKey: 'kpiAssignmentId' });
+User.hasMany(AIInsight, { foreignKey: 'staffId' });
+KPIAssignment.hasMany(AIInsight, { foreignKey: 'kpiAssignmentId' });
 
 
 module.exports = {
@@ -77,6 +94,8 @@ module.exports = {
   KPITemplate,
   KPIAssignment,
   KPIReport,
-  KPIFeedback
+  KPIFeedback,
+  AIInsight,
+  RecommendedResource
 };
 

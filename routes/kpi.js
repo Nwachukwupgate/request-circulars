@@ -1,7 +1,7 @@
 const express = require('express');
 const multer = require('../middleware/multer');
 const upload = require('../middleware/multer')
-const { createTemplate, getKpiTemplates, updateTemplate, deleteTemplate, listKpiTemplates, assignKPI, getKPIDetailById, getDashboardSummary } = require('../controllers/kpiController');
+const { createTemplate, getKpiTemplates, updateTemplate, deleteTemplate, listKpiTemplates, assignKPI, getKPIDetailById, getDashboardSummary, getUsersKpi, getKpiDetails } = require('../controllers/kpiController');
 
 const authMiddleware = require('../middleware/auth');
 const router = express.Router();
@@ -13,6 +13,8 @@ router.delete('/:id', authMiddleware, deleteTemplate);
 router.get('/', authMiddleware, listKpiTemplates);
 router.post('/assign', authMiddleware, assignKPI);
 router.get('/:id', authMiddleware, getKPIDetailById);
-router.get('/dashboard', authMiddleware, getDashboardSummary);
+router.get('/dashboard/details', authMiddleware, getDashboardSummary);
+router.get('/kpis/:id', authMiddleware, getUsersKpi);
+router.get('/:userId/:kpiAssignmentId/kpis', authMiddleware, getKpiDetails);
 
 module.exports = router;

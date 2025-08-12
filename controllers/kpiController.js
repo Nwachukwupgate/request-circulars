@@ -7,6 +7,7 @@ const calculateKpiScore = require('../utils/scoreKpi');
 const getLeaderboard = require('../utils/leaderboard');
 const Department = require('../models/Department');
 const { Op } = require('sequelize');
+const { startOfMonth, subMonths } = require('date-fns');
 
 
 exports.createTemplate = async (req, res) => {
@@ -370,6 +371,147 @@ exports.getKPIDetailById = async (req, res) => {
   }
 };
 
+// exports.getDashboardSummary = async (req, res) => {
+//   try {
+//     const { role, departmentId, id: userId } = req.user;
+//     const { page = 1, limit = 10, search = '' } = req.query;
+//     const offset = (page - 1) * limit;
+
+//     console.log('Fetching dashboard summary for user:', userId, 'Role:', role, 'Department ID:', departmentId, 'Search:', search);
+
+//     const user = await User.findByPk(userId, {
+//       include: ['role', 'department']
+//     });
+
+//     const roleName = user?.role?.name?.toLowerCase() || '';
+//     const departmentName = user?.department?.name?.toLowerCase() || '';
+
+//     const isExecutive = roleName === 'executive';
+//     const isHOD = roleName === 'hod';
+
+//     const userWhere = {
+//       ...(isExecutive ? {} : { departmentId })
+//     };
+
+//     if (search) {
+//       userWhere[Op.or] = [
+//         { firstName: { [Op.iLike]: `%${search}%` } },
+//         { surname: { [Op.iLike]: `%${search}%` } }
+//       ];
+//     }
+
+//     const sixMonthsAgo = subMonths(startOfMonth(new Date()), 5);
+//     const users = await User.findAll({
+//       where: userWhere,
+//       include: [
+//         { model: Department, attributes: ['name'], as: 'department' },
+//         { model: KPIAssignment, include: [
+//           {
+//             model: KPIReport,
+//             as: 'KPIReports',
+//             required: false,
+//             attributes: ['actualValue', 'createdAt'],
+//             order: [['createdAt', 'DESC']]
+//           }
+//         ] }
+//       ],
+//       order: [['departmentId', 'ASC']],
+//       offset,
+//       limit: parseInt(limit)
+//     });
+
+//     let totalMembers = 0,
+//         totalCompleted = 0,
+//         totalAssigned = 0,
+//         totalPerformance = 0,
+//         exceedsCount = 0,
+//         meetsCount = 0,
+//         needsCount = 0;
+
+//     const monthMap = {};
+//     for (let i = 5; i >= 0; i--) {
+//       const monthKey = subMonths(startOfMonth(new Date()), i).toISOString().slice(0, 7); // "YYYY-MM"
+//       monthMap[monthKey] = { assigned: 0, completed: 0, actual: 0, target: 0 };
+//     }
+
+//     const teamSummary = users.map(user => {
+//       const avatar = `${user.firstName[0]}${user.surname[0]}`.toUpperCase();
+//       const kpis = user.KPIAssignments || [];
+
+//       let completed = 0;
+//       let actualTotal = 0;
+//       let targetTotal = 0;
+//       let lastReview = null;
+//       let perfRating = '';
+
+//       kpis.forEach(kpi => {
+//         const reports = kpi.KPIReports || [];
+//         const latestReport = reports.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+//         if (latestReport) {
+//           lastReview = lastReview ? Math.max(lastReview, new Date(latestReport.createdAt)) : new Date(latestReport.createdAt);
+//         }
+
+//         let exceeded = 0, met = 0, needs = 0;
+
+//         reports.forEach(report => {
+//           if (report.actualValue > kpi.targetValue) exceeded++;
+//           else if (report.actualValue === kpi.targetValue) met++;
+//           else needs++;
+
+//           actualTotal += report.actualValue;
+//           targetTotal += kpi.targetValue;
+//         });
+
+//         if (reports.length) completed++;
+
+//         exceedsCount += exceeded;
+//         meetsCount += met;
+//         needsCount += needs;
+//       });
+
+//       totalAssigned += kpis.length;
+//       totalCompleted += completed;
+//       totalMembers++;
+
+//       let percentCompleted = kpis.length ? (completed / kpis.length) * 100 : 0;
+//       let performanceTag = 'Needs Improvement';
+//       if (actualTotal > targetTotal) performanceTag = 'Exceeds Expectations';
+//       else if (actualTotal === targetTotal) performanceTag = 'Meets Expectations';
+
+//       totalPerformance += (actualTotal / (targetTotal || 1)) * 5; // crude performance to 5 star scale
+
+//       return {
+//         name: `${user.firstName} ${user.surname}`,
+//         department: user.department.name || 'Unknown',
+//         avatar,
+//         performance: performanceTag,
+//         kpis: Math.round(percentCompleted),
+//         lastReview,
+//         color: performanceTag === 'Exceeds Expectations' ? 'success'
+//               : performanceTag === 'Meets Expectations' ? 'info' : 'warning'
+//       };
+//     });
+
+//     const completionRate = totalAssigned ? (totalCompleted / totalAssigned) * 100 : 0;
+//     const averagePerformance = totalMembers ? totalPerformance / totalMembers : 0;
+
+//     res.json({
+//       dashboard: {
+//         completionRate: Math.round(completionRate),
+//         averagePerformance: Number(averagePerformance.toFixed(1)),
+//         totalMembers,
+//         exceedsCount,
+//         meetsCount,
+//         needsCount
+//       },
+//       team: teamSummary
+//     });
+//   } catch (error) {
+//     console.error('Dashboard summary error:', error);
+//     res.status(500).json({ message: 'Something went wrong' });
+//   }
+// };
+
 exports.getDashboardSummary = async (req, res) => {
   try {
     const { role, departmentId, id: userId } = req.user;
@@ -381,14 +523,8 @@ exports.getDashboardSummary = async (req, res) => {
     });
 
     const roleName = user?.role?.name?.toLowerCase() || '';
-    const departmentName = user?.department?.name?.toLowerCase() || '';
-
     const isExecutive = roleName === 'executive';
-    const isHOD = roleName === 'hod';
-
-    const userWhere = {
-      ...(isExecutive ? {} : { departmentId })
-    };
+    const userWhere = isExecutive ? {} : { departmentId };
 
     if (search) {
       userWhere[Op.or] = [
@@ -397,89 +533,164 @@ exports.getDashboardSummary = async (req, res) => {
       ];
     }
 
+    const twelveMonthsAgo = subMonths(startOfMonth(new Date()), 11); // includes current month
     const users = await User.findAll({
       where: userWhere,
       include: [
-        { model: Department, attributes: ['name'], as: 'department' },
-        { model: KPIAssignment, include: [
-          {
-            model: KPIReport,
-            required: false,
-            attributes: ['actualValue', 'createdAt'],
-            order: [['createdAt', 'DESC']]
-          }
-        ] }
+        {
+          model: Department,
+          attributes: ['name'],
+          as: 'department'
+        },
+        {
+          model: KPIAssignment,
+          include: [
+            {
+              model: KPIReport,
+              as: 'KPIReports',
+              required: false,
+              where: {
+                createdAt: {
+                  [Op.gte]: twelveMonthsAgo
+                }
+              },
+              attributes: ['actualValue', 'createdAt']
+            }
+          ]
+        }
       ],
-      order: [['departmentId', 'ASC']],
       offset,
       limit: parseInt(limit)
     });
 
-    let totalMembers = 0,
-        totalCompleted = 0,
-        totalAssigned = 0,
-        totalPerformance = 0,
-        exceedsCount = 0,
-        meetsCount = 0,
-        needsCount = 0;
+    let totalMembers = 0, totalCompleted = 0, totalAssigned = 0;
+    let totalPerformance = 0, exceedsCount = 0, meetsCount = 0, needsCount = 0;
+
+    // 12-month map for trend calculation
+    const monthMap12 = {};
+    for (let i = 11; i >= 0; i--) {
+      const monthKey = subMonths(startOfMonth(new Date()), i).toISOString().slice(0, 7);
+      monthMap12[monthKey] = { assigned: 0, completed: 0, actual: 0, target: 0 };
+    }
 
     const teamSummary = users.map(user => {
       const avatar = `${user.firstName[0]}${user.surname[0]}`.toUpperCase();
       const kpis = user.KPIAssignments || [];
 
-      let completed = 0;
-      let actualTotal = 0;
-      let targetTotal = 0;
-      let lastReview = null;
-      let perfRating = '';
+      let completed = 0, actualTotal = 0, targetTotal = 0, lastReview = null;
 
       kpis.forEach(kpi => {
         const reports = kpi.KPIReports || [];
-        const latestReport = reports.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
-        if (latestReport) {
-          lastReview = lastReview ? Math.max(lastReview, new Date(latestReport.createdAt)) : new Date(latestReport.createdAt);
-        }
-
-        let exceeded = 0, met = 0, needs = 0;
+        if (reports.length) completed++;
 
         reports.forEach(report => {
-          if (report.actualValue > kpi.targetValue) exceeded++;
-          else if (report.actualValue === kpi.targetValue) met++;
-          else needs++;
+          const monthKey = report.createdAt.toISOString().slice(0, 7);
+          if (monthMap12[monthKey]) {
+            monthMap12[monthKey].assigned++;
+            monthMap12[monthKey].completed++;
+            monthMap12[monthKey].actual += report.actualValue;
+            monthMap12[monthKey].target += kpi.targetValue;
+          }
+
+          if (report.actualValue > kpi.targetValue) exceedsCount++;
+          else if (report.actualValue === kpi.targetValue) meetsCount++;
+          else needsCount++;
 
           actualTotal += report.actualValue;
           targetTotal += kpi.targetValue;
+
+          if (!lastReview || new Date(report.createdAt) > new Date(lastReview)) {
+            lastReview = new Date(report.createdAt);
+          }
         });
-
-        if (reports.length) completed++;
-
-        exceedsCount += exceeded;
-        meetsCount += met;
-        needsCount += needs;
       });
 
       totalAssigned += kpis.length;
       totalCompleted += completed;
       totalMembers++;
+      totalPerformance += (actualTotal / (targetTotal || 1)) * 5;
 
-      let percentCompleted = kpis.length ? (completed / kpis.length) * 100 : 0;
-      let performanceTag = 'Needs Improvement';
-      if (actualTotal > targetTotal) performanceTag = 'Exceeds Expectations';
-      else if (actualTotal === targetTotal) performanceTag = 'Meets Expectations';
+      let performance = 'Needs Improvement';
+      if (actualTotal > targetTotal) performance = 'Exceeds Expectations';
+      else if (actualTotal === targetTotal) performance = 'Meets Expectations';
 
-      totalPerformance += (actualTotal / (targetTotal || 1)) * 5; // crude performance to 5 star scale
+      const kpiCompletion = kpis.length ? (completed / kpis.length) * 100 : 0;
+      const color =
+        performance === 'Exceeds Expectations' ? 'success' :
+        performance === 'Meets Expectations' ? 'info' : 'warning';
 
       return {
         name: `${user.firstName} ${user.surname}`,
-        department: user.department.name,
+        department: user.department?.name || 'Unknown',
         avatar,
-        performance: performanceTag,
-        kpis: Math.round(percentCompleted),
+        performance,
+        kpis: Math.round(kpiCompletion),
         lastReview,
-        color: performanceTag === 'Exceeds Expectations' ? 'success'
-              : performanceTag === 'Meets Expectations' ? 'info' : 'warning'
+        color,
+        id: user.id
       };
     });
+
+    // Split last 12 months into prev 6 and curr 6
+    const allMonths = Object.keys(monthMap12).sort(); // 12 months sorted
+    const prev6 = allMonths.slice(0, 6);
+    const curr6 = allMonths.slice(6);
+
+    const calculateAvgRate = (months, key) => {
+      const values = months.map(m => {
+        const data = monthMap12[m];
+        return data[key === 'performance' 
+          ? 'target' 
+          : 'assigned'] 
+          ? (key === 'performance' 
+              ? (data.actual / data.target) * 5 
+              : (data.completed / data.assigned) * 100)
+          : 0;
+      });
+      return values.reduce((a, b) => a + b, 0) / months.length;
+    };
+
+    const avgCompletionCurr = calculateAvgRate(curr6, 'completion');
+    const avgCompletionPrev = calculateAvgRate(prev6, 'completion');
+    const avgPerformanceCurr = calculateAvgRate(curr6, 'performance');
+    const avgPerformancePrev = calculateAvgRate(prev6, 'performance');
+
+    let completionTrend = null;
+
+    if (avgCompletionPrev === 0 && avgCompletionCurr > 0) {
+      completionTrend = Infinity; // Huge increase from 0
+    } else if (avgCompletionPrev > 0) {
+      completionTrend =
+        ((avgCompletionCurr - avgCompletionPrev) / avgCompletionPrev) * 100;
+    } else if (avgCompletionPrev === 0 && avgCompletionCurr === 0) {
+      completionTrend = 0; // No change — both 0
+    } else {
+      completionTrend = null; // No meaningful trend
+    }
+
+
+    let performanceTrend = null;
+
+    if (avgPerformancePrev === 0 && avgPerformanceCurr > 0) {
+      performanceTrend = Infinity;
+    } else if (avgPerformancePrev > 0) {
+      performanceTrend =
+        ((avgPerformanceCurr - avgPerformancePrev) / avgPerformancePrev) * 100;
+    } else if (avgPerformancePrev === 0 && avgPerformanceCurr === 0) {
+      performanceTrend = 0;
+    } else {
+      performanceTrend = null;
+    }
+
+    const months = curr6;
+    const completionSeries = months.map(m => ({
+      month: m,
+      value: monthMap12[m].assigned ? (monthMap12[m].completed / monthMap12[m].assigned) * 100 : 0
+    }));
+    const performanceSeries = months.map(m => ({
+      month: m,
+      value: monthMap12[m].target ? (monthMap12[m].actual / monthMap12[m].target) * 5 : 0
+    }));
 
     const completionRate = totalAssigned ? (totalCompleted / totalAssigned) * 100 : 0;
     const averagePerformance = totalMembers ? totalPerformance / totalMembers : 0;
@@ -491,13 +702,309 @@ exports.getDashboardSummary = async (req, res) => {
         totalMembers,
         exceedsCount,
         meetsCount,
-        needsCount
+        needsCount,
+        completionSeries,
+        performanceSeries,
+        completionTrend: Number(completionTrend.toFixed(1)),
+        performanceTrend: Number(performanceTrend.toFixed(1))
       },
       team: teamSummary
     });
   } catch (error) {
     console.error('Dashboard summary error:', error);
     res.status(500).json({ message: 'Something went wrong' });
+  }
+};
+
+exports.getKpiDetails = async (req, res) => {
+  try {
+    const { userId, kpiAssignmentId } = req.params;
+    console.log('Fetching KPI details for user:', userId, 'Assignment ID:', kpiAssignmentId);
+
+    // First, get the KPI assignment with all related data
+    const kpiAssignment = await KPIAssignment.findOne({
+      where: { 
+        id: kpiAssignmentId,
+        staffId: userId // Ensure user can only access their own KPIs
+      },
+      include: [
+        {
+          model: KPITemplate,
+          attributes: ['id', 'title', 'description', 'metricType', 'departmentId'],
+          include: [
+            {
+              model: Department,
+              attributes: ['id', 'name']
+            },
+            {
+              model: User,
+              as: 'creator',
+              attributes: ['id', 'firstName', 'surname']
+            }
+          ]
+        },
+        {
+          model: User,
+          as: 'staff',
+          attributes: ['id', 'firstName', 'surname', 'email']
+        }
+      ]
+    });
+
+    if (!kpiAssignment) {
+      return res.status(404).json({ message: 'KPI assignment not found' });
+    }
+
+    // Get all reports for this KPI assignment
+    const reports = await KPIReport.findAll({
+      where: { 
+        kpiAssignmentId: kpiAssignmentId,
+        staffId: userId 
+      },
+      order: [['reportDate', 'DESC']],
+      attributes: [
+        'id', 
+        'actualValue', 
+        'period', 
+        'reportDate', 
+        'notes', 
+        'createdAt'
+      ]
+    });
+
+    // Calculate statistics from reports
+    let currentValue = 0;
+    let avgValue = 0;
+    let bestValue = 0;
+    let trend = 0;
+
+    if (reports.length > 0) {
+      // Current value is the latest report
+      currentValue = reports[0].actualValue;
+      
+      // Average value across all reports
+      const totalValue = reports.reduce((sum, report) => sum + report.actualValue, 0);
+      avgValue = totalValue / reports.length;
+      
+      // Best value is the highest reported value
+      bestValue = Math.max(...reports.map(report => report.actualValue));
+      
+      // Calculate trend (compare latest vs previous)
+      if (reports.length > 1) {
+        const previousValue = reports[1].actualValue;
+        trend = currentValue - previousValue;
+      }
+    }
+
+    // Calculate progress percentage
+    const progress = kpiAssignment.targetValue > 0 
+      ? Math.min(100, (currentValue / kpiAssignment.targetValue) * 100) 
+      : 0;
+
+    // Transform the data to match frontend expectations
+    const response = {
+      template: {
+        id: kpiAssignment.KPITemplate.id,
+        title: kpiAssignment.KPITemplate.title,
+        description: kpiAssignment.KPITemplate.description,
+        metricType: kpiAssignment.KPITemplate.metricType,
+        departmentId: kpiAssignment.KPITemplate.departmentId,
+        department: kpiAssignment.KPITemplate.Department?.name,
+        createdBy: kpiAssignment.KPITemplate.creator ? {
+          id: kpiAssignment.KPITemplate.creator.id,
+          name: `${kpiAssignment.KPITemplate.creator.firstName} ${kpiAssignment.KPITemplate.creator.surname}`
+        } : null
+      },
+      assignment: {
+        id: kpiAssignment.id,
+        staffId: kpiAssignment.staffId,
+        targetValue: kpiAssignment.targetValue,
+        assignedAt: kpiAssignment.assignedAt,
+        dueDate: kpiAssignment.dueDate,
+        priorityLevel: kpiAssignment.priorityLevel,
+        description: kpiAssignment.description,
+        status: kpiAssignment.status,
+        assignedBy: kpiAssignment.assignedBy
+      },
+      staff: {
+        id: kpiAssignment.staff.id,
+        firstName: kpiAssignment.staff.firstName,
+        surname: kpiAssignment.staff.surname,
+        email: kpiAssignment.staff.email
+      },
+      currentValue: parseFloat(currentValue.toFixed(2)),
+      avgValue: parseFloat(avgValue.toFixed(2)),
+      bestValue: parseFloat(bestValue.toFixed(2)),
+      progress: parseFloat(progress.toFixed(2)),
+      trend: trend > 0 ? `+${trend.toFixed(1)}` : trend.toFixed(1),
+      lastUpdated: reports.length > 0 ? reports[0].reportDate : kpiAssignment.createdAt,
+      reports: reports.map(report => ({
+        id: report.id,
+        actualValue: report.actualValue,
+        period: report.period,
+        reportDate: report.reportDate,
+        notes: report.notes,
+        createdAt: report.createdAt,
+        progressPercentage: kpiAssignment.targetValue > 0 
+          ? Math.min(100, (report.actualValue / kpiAssignment.targetValue) * 100) 
+          : 0
+      })),
+      statistics: {
+        totalReports: reports.length,
+        averageValue: avgValue,
+        bestPerformance: bestValue,
+        currentProgress: progress,
+        targetAchieved: progress >= 100
+      }
+    };
+
+    res.json(response);
+  } catch (error) {
+    console.error('Error fetching KPI details:', error);
+    res.status(500).json({ message: 'Something went wrong', error: error.message });
+  }
+};
+
+exports.getUsersKpi = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = id;
+    
+    // Get user with all KPI assignments and their reports
+    const user = await User.findByPk(userId, {
+      include: [
+        {
+          model: KPIAssignment,
+          foreignKey: 'staffId',
+          include: [
+            {
+              model: KPITemplate,
+              attributes: ['id', 'title', 'description', 'metricType']
+            },
+            {
+              model: KPIReport,
+              as: 'KPIReports',
+              attributes: ['id', 'actualValue', 'reportDate', 'notes'],
+              order: [['reportDate', 'DESC']],
+              limit: 1 // Get latest report for progress calculation
+            }
+          ]
+        }
+      ]
+    });
+
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Transform the data to match frontend expectations
+    const kpis = user.KPIAssignments.map(assignment => {
+      const latestReport = assignment.KPIReports && assignment.KPIReports[0];
+      
+      // Calculate progress percentage
+      let progress = 0;
+      if (latestReport && assignment.targetValue > 0) {
+        progress = Math.min(100, Math.round((latestReport.actualValue / assignment.targetValue) * 100));
+      }
+
+      // Determine status based on assignment status and due date
+      let status = 'In Progress';
+      let statusClass = 'bg-blue-100 text-blue-800 border-blue-200';
+      
+      if (assignment.status === 'completed' || progress >= 100) {
+        status = 'Completed';
+        statusClass = 'bg-green-100 text-green-800 border-green-200';
+      } else if (assignment.dueDate && new Date(assignment.dueDate) < new Date()) {
+        status = 'Overdue';
+        statusClass = 'bg-red-100 text-red-800 border-red-200';
+      }
+
+      // Get appropriate icon and colors based on KPI type or title
+      const getKpiStyles = (title) => {
+        const titleLower = title.toLowerCase();
+        if (titleLower.includes('sales') || titleLower.includes('revenue')) {
+          return {
+            icon: 'TrendingUp',
+            color: 'bg-blue-500',
+            bgColor: 'bg-blue-50',
+            textColor: 'text-blue-600',
+            progressColor: 'bg-blue-500'
+          };
+        } else if (titleLower.includes('customer') || titleLower.includes('satisfaction')) {
+          return {
+            icon: 'Users',
+            color: 'bg-green-500',
+            bgColor: 'bg-green-50',
+            textColor: 'text-green-600',
+            progressColor: 'bg-green-500'
+          };
+        } else if (titleLower.includes('project') || titleLower.includes('completion')) {
+          return {
+            icon: 'CheckCircle',
+            color: 'bg-orange-500',
+            bgColor: 'bg-orange-50',
+            textColor: 'text-orange-600',
+            progressColor: 'bg-orange-500'
+          };
+        } else {
+          return {
+            icon: 'Target',
+            color: 'bg-purple-500',
+            bgColor: 'bg-purple-50',
+            textColor: 'text-purple-600',
+            progressColor: 'bg-purple-500'
+          };
+        }
+      };
+
+      const styles = getKpiStyles(assignment.KPITemplate.title);
+
+      return {
+        id: assignment.id,
+        name: assignment.KPITemplate.title,
+        description: assignment.description || assignment.KPITemplate.description,
+        dueDate: assignment.dueDate ? new Date(assignment.dueDate).toISOString().split('T')[0] : null,
+        status: status,
+        statusClass: statusClass,
+        progress: progress,
+        targetValue: assignment.targetValue,
+        actualValue: latestReport ? latestReport.actualValue : 0,
+        priorityLevel: assignment.priorityLevel,
+        assignedAt: assignment.assignedAt,
+        metricType: assignment.KPITemplate.metricType,
+        ...styles
+      };
+    });
+
+    // Calculate summary statistics
+    const totalKpis = kpis.length;
+    const completedKpis = kpis.filter(kpi => kpi.status === 'Completed').length;
+    const inProgressKpis = kpis.filter(kpi => kpi.status === 'In Progress').length;
+    const overdueKpis = kpis.filter(kpi => kpi.status === 'Overdue').length;
+    const avgProgress = totalKpis > 0 ? Math.round(kpis.reduce((sum, kpi) => sum + kpi.progress, 0) / totalKpis) : 0;
+
+    // Response structure matching frontend expectations
+    const response = {
+      user: {
+        id: user.id,
+        firstName: user.firstName,
+        surname: user.surname,
+        email: user.email
+      },
+      kpis: kpis,
+      summary: {
+        totalKpis,
+        completedKpis,
+        inProgressKpis,
+        overdueKpis,
+        avgProgress
+      }
+    };
+
+    res.json(response);
+  } catch (error) {
+    console.error('Error fetching user KPI:', error);
+    res.status(500).json({ message: 'Something went wrong', error: error.message });
   }
 };
 
@@ -560,3 +1067,4 @@ exports.getLeaderboard = async (req, res) => {
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };
+
