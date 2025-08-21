@@ -55,7 +55,7 @@ class OllamaService {
   }
 
   async analyzeKPIPerformance(kpiData) {
-    const { assignment, reports, template, currentValue, targetValue, dueDate } = kpiData;
+    const { assignment, reports, template, currentValue, targetValue, dueDate, feedbacks } = kpiData;
     
     const prompt = `
     As a performance analysis AI, analyze the following KPI data and provide insights:
@@ -72,12 +72,32 @@ class OllamaService {
       `- ${report.period} report on ${report.reportDate}: Value ${report.actualValue} (${report.notes || 'No notes'})`
     ).join('\n')}
 
+    Manager Feedbacks:
+    ${feedbacks?.length > 0
+      ? feedbacks
+          .map(
+            (fb) =>
+              `- From ${fb.managerName || 'Manager'} on ${fb.createdAt}: ${
+                fb.comment
+              }`
+          )
+          .join('\n')
+      : 'None'
+    }
+
     Please provide:
     1. Performance Analysis (2-3 sentences)
     2. Completion Probability (percentage)
     3. Risk Assessment (low/medium/high/critical)
     4. Key Insights (bullet points)
     5. Predicted completion date
+    6. Confidence Score (0–1) considering:
+    - Number of reports
+    - Progress trend (improving or declining)
+    - Missed or delayed milestones
+    - Tone of manager feedback
+    - Proximity to target vs due date
+    7. Confidence Factors (bullet points explaining why the confidence score was assigned).
 
     Format your response as JSON:
     {
@@ -269,22 +289,59 @@ class OllamaService {
   }
 
   getFallbackAnalysis(kpiData) {
-    const { currentValue, targetValue, dueDate } = kpiData;
+    const { currentValue, targetValue, dueDate, reports = [], feedbacks = [] } = kpiData;
     const progress = (currentValue / targetValue) * 100;
     const daysUntilDue = Math.ceil((new Date(dueDate) - new Date()) / (1000 * 60 * 60 * 24));
     
     let riskLevel = 'low';
     if (progress < 50 && daysUntilDue < 30) riskLevel = 'high';
     else if (progress < 70) riskLevel = 'medium';
-    
+
+    let confidenceScore = 0.05;
+
+    if (reports.length >= 5) confidenceScore += 0.25;
+    if (reports.length >= 10) confidenceScore += 0.25;
+
+    if (progress >= 80) confidenceScore += 0.1;
+    if (progress < 10) confidenceScore -= 0.1;
+
+    if (progress < 50 && daysUntilDue < 10) confidenceScore -= 0.1;
+
+    confidenceScore = Math.min(1, Math.max(0, confidenceScore));
+
+    const confidenceFactors = [
+      `${reports.length} reports available`,
+      `Progress at ${progress.toFixed(1)}%`,
+      `Deadline in ${daysUntilDue} days`,
+      riskLevel === 'high' ? 'Behind schedule' : 'On track',
+      feedbacks.length > 0
+        ? `${feedbacks.length} manager feedback items considered`
+        : 'No feedback data available'
+    ];
+
     return {
-      analysis: `Current progress is ${progress.toFixed(1)}% with ${daysUntilDue} days remaining.`,
-      completionProbability: Math.min(95, Math.max(10, progress + (daysUntilDue * 2))),
-      riskLevel,
-      insights: ["Monitor progress closely", "Consider additional resources"],
-      predictedCompletion: new Date(Date.now() + (daysUntilDue * 1.2 * 24 * 60 * 60 * 1000)).toISOString().split('T')[0],
-      confidenceScore: 0.6
-    };
+        analysis: `Current progress is ${progress.toFixed(
+          1
+        )}% with ${daysUntilDue} days remaining.`,
+        completionProbability: Math.min(
+          95,
+          Math.max(10, progress + daysUntilDue * 2)
+        ),
+        riskLevel,
+        insights: [
+          'Monitor progress closely',
+          'Consider allocating additional resources',
+          'Review recent reports for performance patterns'
+        ],
+        predictedCompletion: new Date(
+          Date.now() + daysUntilDue * 1.2 * 24 * 60 * 60 * 1000
+        )
+          .toISOString()
+          .split('T')[0],
+        confidenceScore,
+        confidenceFactors
+      };
+    
   }
 
   getFallbackRecommendations(kpiTitle) {

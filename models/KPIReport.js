@@ -21,7 +21,7 @@ KPIReport.init({
     allowNull: false,
   },
   period: {
-    type: DataTypes.ENUM('weekly', 'monthly', 'quarterly'),
+    type: DataTypes.ENUM('daily', 'weekly', 'monthly', 'quarterly'),
     allowNull: false,
   },
   reportDate: {

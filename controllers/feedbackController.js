@@ -1,92 +1,82 @@
 const { KPIAssignment, KPITemplate, KPIReport, KPIFeedback, User, AIInsight, RecommendedResource, Department, Role } = require('../models');
 const ollamaService = require('../services/OllamaService')
 const { Op } = require('sequelize');
+const InsightService = require('../services/insightService')
 
-// Generate AI insights for a KPI assignment
-exports.generateKPIInsights = async (req, res) => {
-  try {
-    const { userId, kpiAssignmentId } = req.params;
-    // const userId = req.user.id;
-    console.log('Generating insights for KPI assignment:', kpiAssignmentId, 'User ID:', userId);
 
-    // Fetch comprehensive KPI data
-    const kpiAssignment = await KPIAssignment.findOne({
-      where: { id: kpiAssignmentId, staffId: userId },
-      include: [
-        {
-          model: KPITemplate,
-          include: [{ model: User, as: 'creator', attributes: ['firstName', 'surname'] }]
-        },
-        { model: User, as: 'staff', attributes: ['firstName', 'surname', 'email'] }
-      ]
-    });
+async function getKpiContext(kpiAssignmentId, userId) {
+  const reports = await KPIReport.findAll({
+    where: { kpiAssignmentId },
+    order: [['reportDate', 'DESC']],
+    limit: 10
+  });
 
-    if (!kpiAssignment) {
-      return res.status(404).json({ message: 'KPI assignment not found' });
-    }
+  const feedbacks = await KPIFeedback.findAll({
+    where: { reportId: { [Op.in]: reports.map(r => r.id) } }
+  });
 
-    // Get reports and feedback
-    const reports = await KPIReport.findAll({
-      where: { kpiAssignmentId },
-      order: [['reportDate', 'DESC']],
-      limit: 10
-    });
+  const kpiAssignment = await KPIAssignment.findOne({
+    where: { id: kpiAssignmentId, staffId: userId },
+    include: [
+      {
+        model: KPITemplate,
+        include: [{ model: User, as: 'creator', attributes: ['firstName', 'surname'] }]
+      },
+      { model: User, as: 'staff', attributes: ['firstName', 'surname', 'email'] }
+    ]
+  });
 
-    const feedbacks = await KPIFeedback.findAll({
-      where: { reportId: { [Op.in]: reports.map(r => r.id) } }
-    });
+  const userProfile = await User.findByPk(userId, {
+    include: [
+      { model: Department, as: 'department', attributes: ['name'] },
+      { model: Role, as: 'role', attributes: ['name'] }
+    ]
+  });
 
-    // Get user profile for better recommendations
-    const userProfile = await User.findByPk(userId, {
-      include: [
-        { model: Department, as: 'department', attributes: ['name'] },
-        { model: Role, as: 'role', attributes: ['name'] }
-      ]
-    });
-
-    // Prepare data for AI analysis
-    const kpiData = {
+  return { kpiAssignment, reports, feedbacks, userProfile, kpiData: {
       assignment: kpiAssignment,
-      template: kpiAssignment.KPITemplate,
+      template: kpiAssignment?.KPITemplate,
       reports,
       feedbacks,
-      currentValue: reports.length > 0 ? reports[0].actualValue : 0,
-      targetValue: kpiAssignment.targetValue,
-      dueDate: kpiAssignment.dueDate
-    };
+      currentValue: reports.length > 0 
+        ? reports.reduce((total, r) => total + (r.actualValue || 0), 0) 
+        : 0,
+      targetValue: kpiAssignment?.targetValue,
+      dueDate: kpiAssignment?.dueDate
+    }
+  };
+}
 
-    // Generate AI insights
-    const performanceAnalysis = await ollamaService.analyzeKPIPerformance(kpiData);
-    const resourceRecommendations = await ollamaService.generateResourceRecommendations(
-      kpiData, 
-      {
-        department: userProfile.department?.name,
-        role: userProfile.Role?.name
-      }
-    );
-    const improvementSuggestions = await ollamaService.generateImprovementSuggestions(kpiData, feedbacks);
+async function processInsights(kpiData, userProfile, userId, kpiAssignmentId, feedbacks) {
+  const performanceAnalysis = await ollamaService.analyzeKPIPerformance(kpiData);
+  const resourceRecommendations = await ollamaService.generateResourceRecommendations(kpiData, {
+    department: userProfile.department?.name,
+    role: userProfile.role?.name
+  });
+  const improvementSuggestions = await ollamaService.generateImprovementSuggestions(kpiData, feedbacks);
 
-    // Save insights to database
-    const insight = await AIInsight.create({
-      kpiAssignmentId,
-      staffId: userId,
-      insightType: 'performance_analysis',
-      predictionData: {
-        completionProbability: performanceAnalysis?.completionProbability,
-        predictedCompletion: performanceAnalysis?.predictedCompletion,
-        riskLevel: performanceAnalysis?.riskLevel
-      },
-      analysisResult: performanceAnalysis?.analysis,
-      recommendations: resourceRecommendations,
-      confidenceScore: performanceAnalysis?.confidenceScore,
-      riskLevel: performanceAnalysis?.riskLevel,
-      actionItems: improvementSuggestions
-    });
+  // Save AI Insight
+  await AIInsight.create({
+    kpiAssignmentId,
+    staffId: userId,
+    insightType: 'performance_analysis',
+    predictionData: {
+      completionProbability: performanceAnalysis?.completionProbability,
+      predictedCompletion: performanceAnalysis?.predictedCompletion,
+      riskLevel: performanceAnalysis?.riskLevel
+    },
+    analysisResult: performanceAnalysis?.analysis,
+    recommendations: resourceRecommendations,
+    confidenceScore: performanceAnalysis?.confidenceScore,
+    riskLevel: performanceAnalysis?.riskLevel,
+    actionItems: improvementSuggestions
+  });
 
-    // Save recommended resources
-    if (resourceRecommendations && Array.isArray(resourceRecommendations)) {
-      for (const resource of resourceRecommendations) {
-        await RecommendedResource.create({
+  // Save recommended resources
+  if (Array.isArray(resourceRecommendations)) {
+    await Promise.all(
+      resourceRecommendations.map(resource =>
+        RecommendedResource.create({
           title: resource.title,
           description: resource.description,
           url: resource.url || '#',
@@ -95,27 +85,162 @@ exports.generateKPIInsights = async (req, res) => {
           estimatedDuration: resource.estimatedDuration,
           priority: resource.priority,
           tags: resource.tags,
-          suggestedForKpiId: kpiAssignment.kpiTemplateId,
+          suggestedForKpiId: kpiData.assignment.kpiTemplateId,
           suggestedForUserId: userId,
           aiGenerated: true,
           systemRecommended: true
-        });
-      }
-    }
+        })
+      )
+    );
+  }
+}
 
-    res.json({
-      insights: insight,
-      performanceAnalysis,
-      resourceRecommendations,
-      improvementSuggestions,
-      message: 'AI insights generated successfully'
-    });
+// Generate AI insights for a KPI assignment
+// exports.generateKPIInsights = async (req, res) => {
+//   try {
+//     const { userId, kpiAssignmentId } = req.params;
+//     // const userId = req.user.id;
+//     console.log('Generating insights for KPI assignment:', kpiAssignmentId, 'User ID:', userId);
 
+//     // Fetch comprehensive KPI data
+//     const kpiAssignment = await KPIAssignment.findOne({
+//       where: { id: kpiAssignmentId, staffId: userId },
+//       include: [
+//         {
+//           model: KPITemplate,
+//           include: [{ model: User, as: 'creator', attributes: ['firstName', 'surname'] }]
+//         },
+//         { model: User, as: 'staff', attributes: ['firstName', 'surname', 'email'] }
+//       ]
+//     });
+
+//     if (!kpiAssignment) {
+//       return res.status(404).json({ message: 'KPI assignment not found' });
+//     }
+
+//     // Get reports and feedback
+//     const reports = await KPIReport.findAll({
+//       where: { kpiAssignmentId },
+//       order: [['reportDate', 'DESC']],
+//       limit: 10
+//     });
+
+//     const feedbacks = await KPIFeedback.findAll({
+//       where: { reportId: { [Op.in]: reports.map(r => r.id) } }
+//     });
+
+//     // Get user profile for better recommendations
+//     const userProfile = await User.findByPk(userId, {
+//       include: [
+//         { model: Department, as: 'department', attributes: ['name'] },
+//         { model: Role, as: 'role', attributes: ['name'] }
+//       ]
+//     });
+
+//     // Prepare data for AI analysis
+//     const kpiData = {
+//       assignment: kpiAssignment,
+//       template: kpiAssignment.KPITemplate,
+//       reports,
+//       feedbacks,
+//       currentValue: reports.length > 0 ? reports[0].actualValue : 0,
+//       targetValue: kpiAssignment.targetValue,
+//       dueDate: kpiAssignment.dueDate
+//     };
+
+//     // Generate AI insights
+//     const performanceAnalysis = await ollamaService.analyzeKPIPerformance(kpiData);
+//     const resourceRecommendations = await ollamaService.generateResourceRecommendations(
+//       kpiData, 
+//       {
+//         department: userProfile.department?.name,
+//         role: userProfile.Role?.name
+//       }
+//     );
+//     const improvementSuggestions = await ollamaService.generateImprovementSuggestions(kpiData, feedbacks);
+
+//     // Save insights to database
+//     const insight = await AIInsight.create({
+//       kpiAssignmentId,
+//       staffId: userId,
+//       insightType: 'performance_analysis',
+//       predictionData: {
+//         completionProbability: performanceAnalysis?.completionProbability,
+//         predictedCompletion: performanceAnalysis?.predictedCompletion,
+//         riskLevel: performanceAnalysis?.riskLevel
+//       },
+//       analysisResult: performanceAnalysis?.analysis,
+//       recommendations: resourceRecommendations,
+//       confidenceScore: performanceAnalysis?.confidenceScore,
+//       riskLevel: performanceAnalysis?.riskLevel,
+//       actionItems: improvementSuggestions
+//     });
+
+//     // Save recommended resources
+//     if (resourceRecommendations && Array.isArray(resourceRecommendations)) {
+//       for (const resource of resourceRecommendations) {
+//         await RecommendedResource.create({
+//           title: resource.title,
+//           description: resource.description,
+//           url: resource.url || '#',
+//           type: resource.type,
+//           category: resource.category,
+//           estimatedDuration: resource.estimatedDuration,
+//           priority: resource.priority,
+//           tags: resource.tags,
+//           suggestedForKpiId: kpiAssignment.kpiTemplateId,
+//           suggestedForUserId: userId,
+//           aiGenerated: true,
+//           systemRecommended: true
+//         });
+//       }
+//     }
+
+//     res.json({
+//       insights: insight,
+//       performanceAnalysis,
+//       resourceRecommendations,
+//       improvementSuggestions,
+//       message: 'AI insights generated successfully'
+//     });
+
+//   } catch (error) {
+//     console.error('Error generating KPI insights:', error);
+//     res.status(500).json({ message: 'Failed to generate insights', error: error.message });
+//   }
+// };
+
+exports.generateKPIInsights = async (req, res) => {
+  try {
+    const { userId, kpiAssignmentId } = req.params;
+
+    const result = await InsightService.generateInsights({ userId, kpiAssignmentId });
+
+    if (result.notFound) return res.status(404).json({ message: result.message });
+
+    return res.json(result);
   } catch (error) {
-    console.error('Error generating KPI insights:', error);
-    res.status(500).json({ message: 'Failed to generate insights', error: error.message });
+    console.error("Error generating KPI insights:", error);
+    res.status(500).json({ message: "Failed to generate insights", error: error.message });
   }
 };
+
+exports.generateMyKPIInsights = async (req, res) => {
+  try {
+    const { kpiAssignmentId } = req.params;
+    const userId = req.user.id;
+
+    const result = await InsightService.generateInsights({ userId, kpiAssignmentId });
+
+    if (result.notFound) return res.status(404).json({ message: result.message });
+
+    return res.json(result);
+  } catch (error) {
+    console.error("Error generating KPI insights:", error);
+    res.status(500).json({ message: "Failed to generate insights", error: error.message });
+  }
+};
+
 
 // Get daily reminder for user
 exports.getDailyReminder = async (req, res) => {
@@ -373,10 +498,80 @@ function generateRecommendedActions(probability, riskLevel, daysUntilDue) {
   return actions;
 }
 
+exports.createKpiFeedback = async (req, res) => {
+  try {
+    const { reportId, managerComment, kpiAssignmentId, recommendation, userId } = req.body;
+
+    const report = await KPIReport.findByPk(reportId, {
+      include: [{ model: KPIAssignment, as: 'kpiAssignment', include: [KPITemplate] }]
+    });
+
+    if (!report) {
+      return res.status(404).json({ message: 'Report not found.' });
+    }
+
+    const template = report.kpiAssignment.KPITemplate;
+    const prompt = `A staff member was assigned the KPI: "${template.title}" with a target of ${report.kpiAssignment.targetValue}. They achieved ${report.actualValue}. Provide helpful and constructive feedback.`;
+
+    const systemFeedback = await generateAIResponse(prompt);
+
+    const newFeedback = await KPIFeedback.create({
+      reportId: report.id,
+      systemFeedback,
+      managerComment,
+      recommendation
+    });
+
+    const { kpiAssignment, reports, feedbacks, userProfile, kpiData } =
+      await getKpiContext(kpiAssignmentId, userId);
+
+    await processInsights(kpiData, userProfile, userId, kpiAssignmentId, feedbacks);
+
+    res.status(201).json(newFeedback);
+  } catch (error) {
+    console.error('Error creating KPI feedback:', error);
+    res.status(500).json({ message: 'Failed to create feedback', error: error.message });
+  }
+};
+
+exports.createKpiReport = async (req, res) => {
+  try {
+    const { kpiAssignmentId, actualValue, period, notes } = req.body;
+    const userId = req.user.id;
+
+    // Validate ownership
+    const kpiAssigned = await KPIAssignment.findOne({ where: { id: kpiAssignmentId, staffId: userId } });
+    if (!kpiAssigned) {
+      return res.status(403).json({ message: 'You do not have permission to create a report for this KPI assignment.' });
+    }
+
+    const newReport = await KPIReport.create({
+      staffId: userId,
+      kpiTemplateId: kpiAssigned.kpiTemplateId,
+      kpiAssignmentId,
+      actualValue,
+      period,
+      notes
+    });
+
+    const { reports, feedbacks, userProfile, kpiData } = await getKpiContext(kpiAssignmentId, userId);
+
+    await processInsights(kpiData, userProfile, userId, kpiAssignmentId, feedbacks);
+
+    res.status(201).json(newReport);
+  } catch (error) {
+    console.error('Error creating KPI report:', error);
+    res.status(500).json({ message: 'Failed to create report', error: error.message });
+  }
+};
+
 module.exports = {
   generateKPIInsights: exports.generateKPIInsights,
   getDailyReminder: exports.getDailyReminder,
   getPersonalizedRecommendations: exports.getPersonalizedRecommendations,
   getPredictiveAnalysis: exports.getPredictiveAnalysis,
-  trackResourceUsage: exports.trackResourceUsage
+  trackResourceUsage: exports.trackResourceUsage,
+  createKpiFeedback: exports.createKpiFeedback,
+  createKpiReport: exports.createKpiReport,
+  generateMyKPIInsights: exports.generateMyKPIInsights
 };

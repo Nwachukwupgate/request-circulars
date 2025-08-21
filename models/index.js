@@ -82,6 +82,9 @@ AIInsight.belongsTo(KPIAssignment, { foreignKey: 'kpiAssignmentId' });
 User.hasMany(AIInsight, { foreignKey: 'staffId' });
 KPIAssignment.hasMany(AIInsight, { foreignKey: 'kpiAssignmentId' });
 
+AIInsight.hasMany(RecommendedResource, { foreignKey: 'insightId', as: 'recommendedResources' });
+RecommendedResource.belongsTo(AIInsight, { foreignKey: 'insightId', as: 'insight' });
+
 
 module.exports = {
   sequelize,

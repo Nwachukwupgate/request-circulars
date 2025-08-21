@@ -8,7 +8,114 @@ const getLeaderboard = require('../utils/leaderboard');
 const Department = require('../models/Department');
 const { Op } = require('sequelize');
 const { startOfMonth, subMonths } = require('date-fns');
+const kpiService = require('../services/kpiDetail');
 
+
+function getKpiStyles(title) {
+  const titleLower = title.toLowerCase();
+
+  if (titleLower.includes('sales') || titleLower.includes('revenue')) {
+    return { icon: 'TrendingUp', color: 'bg-blue-500', bgColor: 'bg-blue-50', textColor: 'text-blue-600', progressColor: 'bg-blue-500' };
+  }
+  if (titleLower.includes('customer') || titleLower.includes('satisfaction')) {
+    return { icon: 'Users', color: 'bg-green-500', bgColor: 'bg-green-50', textColor: 'text-green-600', progressColor: 'bg-green-500' };
+  }
+  if (titleLower.includes('project') || titleLower.includes('completion')) {
+    return { icon: 'CheckCircle', color: 'bg-orange-500', bgColor: 'bg-orange-50', textColor: 'text-orange-600', progressColor: 'bg-orange-500' };
+  }
+  return { icon: 'Target', color: 'bg-purple-500', bgColor: 'bg-purple-50', textColor: 'text-purple-600', progressColor: 'bg-purple-500' };
+}
+
+// ✅ Helper: Format KPI assignments into frontend structure
+function formatKpiAssignments(assignments) {
+  return assignments.map(assignment => {
+    const reports = assignment.KPIReports || [];
+    const latestReport = assignment.KPIReports?.[0];
+
+    const totalValue = reports.reduce((sum, r) => sum + (r.actualValue || 0), 0);
+
+    // Progress %
+    let progress = 0;
+    if (latestReport && assignment.targetValue > 0) {
+      progress = Math.min(100, Math.round((totalValue / assignment.targetValue) * 100));
+    }
+
+    // Status
+    let status = 'In Progress';
+    let statusClass = 'bg-blue-100 text-blue-800 border-blue-200';
+
+    if (assignment.status === 'completed' || progress >= 100) {
+      status = 'Completed';
+      statusClass = 'bg-green-100 text-green-800 border-green-200';
+    } else if (assignment.dueDate && new Date(assignment.dueDate) < new Date()) {
+      status = 'Overdue';
+      statusClass = 'bg-red-100 text-red-800 border-red-200';
+    }
+
+    const styles = getKpiStyles(assignment.KPITemplate.title);
+
+    return {
+      id: assignment.id,
+      name: assignment.KPITemplate.title,
+      description: assignment.description || assignment.KPITemplate.description,
+      dueDate: assignment.dueDate ? new Date(assignment.dueDate).toISOString().split('T')[0] : null,
+      status,
+      statusClass,
+      progress,
+      targetValue: assignment.targetValue,
+      actualValue: latestReport ? latestReport.actualValue : 0,
+      totalValue,
+      priorityLevel: assignment.priorityLevel,
+      assignedAt: assignment.assignedAt,
+      metricType: assignment.KPITemplate.metricType,
+      ...styles
+    };
+  });
+}
+
+// ✅ Helper: Build summary stats
+function buildSummary(kpis) {
+  const totalKpis = kpis.length;
+  const completedKpis = kpis.filter(k => k.status === 'Completed').length;
+  const inProgressKpis = kpis.filter(k => k.status === 'In Progress').length;
+  const overdueKpis = kpis.filter(k => k.status === 'Overdue').length;
+  const avgProgress = totalKpis > 0 ? Math.round(kpis.reduce((sum, k) => sum + k.progress, 0) / totalKpis) : 0;
+
+  return { totalKpis, completedKpis, inProgressKpis, overdueKpis, avgProgress };
+}
+
+// ✅ Core logic: Fetch KPI data for a user
+async function fetchUserKpiData(userId) {
+  const user = await User.findByPk(userId, {
+    include: [
+      {
+        model: KPIAssignment,
+        foreignKey: 'staffId',
+        include: [
+          { model: KPITemplate, attributes: ['id', 'title', 'description', 'metricType'] },
+          {
+            model: KPIReport,
+            as: 'KPIReports',
+            attributes: ['id', 'actualValue', 'reportDate', 'notes'],
+            order: [['reportDate', 'DESC']],
+            // limit: 1
+          }
+        ]
+      }
+    ]
+  });
+
+  if (!user) return null;
+
+  const kpis = formatKpiAssignments(user.KPIAssignments);
+  const summary = buildSummary(kpis);
+
+  return {
+    user: { id: user.id, firstName: user.firstName, surname: user.surname, email: user.email },
+    kpis,
+    summary
+  };
+}
 
 exports.createTemplate = async (req, res) => {
   try {
@@ -719,146 +826,24 @@ exports.getDashboardSummary = async (req, res) => {
 exports.getKpiDetails = async (req, res) => {
   try {
     const { userId, kpiAssignmentId } = req.params;
-    console.log('Fetching KPI details for user:', userId, 'Assignment ID:', kpiAssignmentId);
+    const data = await kpiService.getKpiDetailsForUser(userId, kpiAssignmentId);
 
-    // First, get the KPI assignment with all related data
-    const kpiAssignment = await KPIAssignment.findOne({
-      where: { 
-        id: kpiAssignmentId,
-        staffId: userId // Ensure user can only access their own KPIs
-      },
-      include: [
-        {
-          model: KPITemplate,
-          attributes: ['id', 'title', 'description', 'metricType', 'departmentId'],
-          include: [
-            {
-              model: Department,
-              attributes: ['id', 'name']
-            },
-            {
-              model: User,
-              as: 'creator',
-              attributes: ['id', 'firstName', 'surname']
-            }
-          ]
-        },
-        {
-          model: User,
-          as: 'staff',
-          attributes: ['id', 'firstName', 'surname', 'email']
-        }
-      ]
-    });
+    if (!data) return res.status(404).json({ message: 'KPI assignment not found' });
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching KPI details:', error);
+    res.status(500).json({ message: 'Something went wrong', error: error.message });
+  }
+};
 
-    if (!kpiAssignment) {
-      return res.status(404).json({ message: 'KPI assignment not found' });
-    }
+exports.getMyKpiDetails = async (req, res) => {
+  try {
+    const { kpiAssignmentId } = req.params;
+    const userId = req.user.id;
+    const data = await kpiService.getKpiDetailsForUser(userId, kpiAssignmentId);
 
-    // Get all reports for this KPI assignment
-    const reports = await KPIReport.findAll({
-      where: { 
-        kpiAssignmentId: kpiAssignmentId,
-        staffId: userId 
-      },
-      order: [['reportDate', 'DESC']],
-      attributes: [
-        'id', 
-        'actualValue', 
-        'period', 
-        'reportDate', 
-        'notes', 
-        'createdAt'
-      ]
-    });
-
-    // Calculate statistics from reports
-    let currentValue = 0;
-    let avgValue = 0;
-    let bestValue = 0;
-    let trend = 0;
-
-    if (reports.length > 0) {
-      // Current value is the latest report
-      currentValue = reports[0].actualValue;
-      
-      // Average value across all reports
-      const totalValue = reports.reduce((sum, report) => sum + report.actualValue, 0);
-      avgValue = totalValue / reports.length;
-      
-      // Best value is the highest reported value
-      bestValue = Math.max(...reports.map(report => report.actualValue));
-      
-      // Calculate trend (compare latest vs previous)
-      if (reports.length > 1) {
-        const previousValue = reports[1].actualValue;
-        trend = currentValue - previousValue;
-      }
-    }
-
-    // Calculate progress percentage
-    const progress = kpiAssignment.targetValue > 0 
-      ? Math.min(100, (currentValue / kpiAssignment.targetValue) * 100) 
-      : 0;
-
-    // Transform the data to match frontend expectations
-    const response = {
-      template: {
-        id: kpiAssignment.KPITemplate.id,
-        title: kpiAssignment.KPITemplate.title,
-        description: kpiAssignment.KPITemplate.description,
-        metricType: kpiAssignment.KPITemplate.metricType,
-        departmentId: kpiAssignment.KPITemplate.departmentId,
-        department: kpiAssignment.KPITemplate.Department?.name,
-        createdBy: kpiAssignment.KPITemplate.creator ? {
-          id: kpiAssignment.KPITemplate.creator.id,
-          name: `${kpiAssignment.KPITemplate.creator.firstName} ${kpiAssignment.KPITemplate.creator.surname}`
-        } : null
-      },
-      assignment: {
-        id: kpiAssignment.id,
-        staffId: kpiAssignment.staffId,
-        targetValue: kpiAssignment.targetValue,
-        assignedAt: kpiAssignment.assignedAt,
-        dueDate: kpiAssignment.dueDate,
-        priorityLevel: kpiAssignment.priorityLevel,
-        description: kpiAssignment.description,
-        status: kpiAssignment.status,
-        assignedBy: kpiAssignment.assignedBy
-      },
-      staff: {
-        id: kpiAssignment.staff.id,
-        firstName: kpiAssignment.staff.firstName,
-        surname: kpiAssignment.staff.surname,
-        email: kpiAssignment.staff.email
-      },
-      currentValue: parseFloat(currentValue.toFixed(2)),
-      avgValue: parseFloat(avgValue.toFixed(2)),
-      bestValue: parseFloat(bestValue.toFixed(2)),
-      progress: parseFloat(progress.toFixed(2)),
-      trend: trend > 0 ? `+${trend.toFixed(1)}` : trend.toFixed(1),
-      lastUpdated: reports.length > 0 ? reports[0].reportDate : kpiAssignment.createdAt,
-      reports: reports.map(report => ({
-        id: report.id,
-        actualValue: report.actualValue,
-        period: report.period,
-        reportDate: report.reportDate,
-        notes: report.notes,
-        createdAt: report.createdAt,
-        progressPercentage: kpiAssignment.targetValue > 0 
-          ? Math.min(100, (report.actualValue / kpiAssignment.targetValue) * 100) 
-          : 0
-      })),
-      statistics: {
-        totalReports: reports.length,
-        averageValue: avgValue,
-        bestPerformance: bestValue,
-        currentProgress: progress,
-        targetAchieved: progress >= 100
-      }
-    };
-
-    res.json(response);
+    if (!data) return res.status(404).json({ message: 'KPI assignment not found' });
+    res.json(data);
   } catch (error) {
     console.error('Error fetching KPI details:', error);
     res.status(500).json({ message: 'Something went wrong', error: error.message });
@@ -867,143 +852,22 @@ exports.getKpiDetails = async (req, res) => {
 
 exports.getUsersKpi = async (req, res) => {
   try {
-    const { id } = req.params;
-    const userId = id;
-    
-    // Get user with all KPI assignments and their reports
-    const user = await User.findByPk(userId, {
-      include: [
-        {
-          model: KPIAssignment,
-          foreignKey: 'staffId',
-          include: [
-            {
-              model: KPITemplate,
-              attributes: ['id', 'title', 'description', 'metricType']
-            },
-            {
-              model: KPIReport,
-              as: 'KPIReports',
-              attributes: ['id', 'actualValue', 'reportDate', 'notes'],
-              order: [['reportDate', 'DESC']],
-              limit: 1 // Get latest report for progress calculation
-            }
-          ]
-        }
-      ]
-    });
-
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    // Transform the data to match frontend expectations
-    const kpis = user.KPIAssignments.map(assignment => {
-      const latestReport = assignment.KPIReports && assignment.KPIReports[0];
-      
-      // Calculate progress percentage
-      let progress = 0;
-      if (latestReport && assignment.targetValue > 0) {
-        progress = Math.min(100, Math.round((latestReport.actualValue / assignment.targetValue) * 100));
-      }
-
-      // Determine status based on assignment status and due date
-      let status = 'In Progress';
-      let statusClass = 'bg-blue-100 text-blue-800 border-blue-200';
-      
-      if (assignment.status === 'completed' || progress >= 100) {
-        status = 'Completed';
-        statusClass = 'bg-green-100 text-green-800 border-green-200';
-      } else if (assignment.dueDate && new Date(assignment.dueDate) < new Date()) {
-        status = 'Overdue';
-        statusClass = 'bg-red-100 text-red-800 border-red-200';
-      }
-
-      // Get appropriate icon and colors based on KPI type or title
-      const getKpiStyles = (title) => {
-        const titleLower = title.toLowerCase();
-        if (titleLower.includes('sales') || titleLower.includes('revenue')) {
-          return {
-            icon: 'TrendingUp',
-            color: 'bg-blue-500',
-            bgColor: 'bg-blue-50',
-            textColor: 'text-blue-600',
-            progressColor: 'bg-blue-500'
-          };
-        } else if (titleLower.includes('customer') || titleLower.includes('satisfaction')) {
-          return {
-            icon: 'Users',
-            color: 'bg-green-500',
-            bgColor: 'bg-green-50',
-            textColor: 'text-green-600',
-            progressColor: 'bg-green-500'
-          };
-        } else if (titleLower.includes('project') || titleLower.includes('completion')) {
-          return {
-            icon: 'CheckCircle',
-            color: 'bg-orange-500',
-            bgColor: 'bg-orange-50',
-            textColor: 'text-orange-600',
-            progressColor: 'bg-orange-500'
-          };
-        } else {
-          return {
-            icon: 'Target',
-            color: 'bg-purple-500',
-            bgColor: 'bg-purple-50',
-            textColor: 'text-purple-600',
-            progressColor: 'bg-purple-500'
-          };
-        }
-      };
-
-      const styles = getKpiStyles(assignment.KPITemplate.title);
-
-      return {
-        id: assignment.id,
-        name: assignment.KPITemplate.title,
-        description: assignment.description || assignment.KPITemplate.description,
-        dueDate: assignment.dueDate ? new Date(assignment.dueDate).toISOString().split('T')[0] : null,
-        status: status,
-        statusClass: statusClass,
-        progress: progress,
-        targetValue: assignment.targetValue,
-        actualValue: latestReport ? latestReport.actualValue : 0,
-        priorityLevel: assignment.priorityLevel,
-        assignedAt: assignment.assignedAt,
-        metricType: assignment.KPITemplate.metricType,
-        ...styles
-      };
-    });
-
-    // Calculate summary statistics
-    const totalKpis = kpis.length;
-    const completedKpis = kpis.filter(kpi => kpi.status === 'Completed').length;
-    const inProgressKpis = kpis.filter(kpi => kpi.status === 'In Progress').length;
-    const overdueKpis = kpis.filter(kpi => kpi.status === 'Overdue').length;
-    const avgProgress = totalKpis > 0 ? Math.round(kpis.reduce((sum, kpi) => sum + kpi.progress, 0) / totalKpis) : 0;
-
-    // Response structure matching frontend expectations
-    const response = {
-      user: {
-        id: user.id,
-        firstName: user.firstName,
-        surname: user.surname,
-        email: user.email
-      },
-      kpis: kpis,
-      summary: {
-        totalKpis,
-        completedKpis,
-        inProgressKpis,
-        overdueKpis,
-        avgProgress
-      }
-    };
-
+    const response = await fetchUserKpiData(req.params.id);
+    if (!response) return res.status(404).json({ message: 'User not found' });
     res.json(response);
   } catch (error) {
     console.error('Error fetching user KPI:', error);
+    res.status(500).json({ message: 'Something went wrong', error: error.message });
+  }
+};
+
+exports.getMyKpis = async (req, res) => {
+  try {
+    const response = await fetchUserKpiData(req.user.id);
+    if (!response) return res.status(404).json({ message: 'User not found' });
+    res.json(response);
+  } catch (error) {
+    console.error('Error fetching my KPI:', error);
     res.status(500).json({ message: 'Something went wrong', error: error.message });
   }
 };

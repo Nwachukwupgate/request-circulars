@@ -83,7 +83,16 @@ RecommendedResource.init({
   isActive: {
     type: DataTypes.BOOLEAN,
     defaultValue: true,
-  }
+  },
+  insightId: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    references: {
+      model: 'AI_Insights',
+      key: 'id',
+    },
+    onDelete: 'CASCADE',
+  },
 }, {
   sequelize,
   modelName: 'RecommendedResource',
