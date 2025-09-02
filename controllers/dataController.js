@@ -13,14 +13,14 @@ exports.getData = async (req, res) => {
       // Fetch total number of rejected requests
       const totalRejectedRequests = await Request.count({
         where: {
-          status: 'rejected'
+          finalStatus: 'rejected'
         }
       });
   
       // Fetch total number of approved requests
       const totalApprovedRequests = await Request.count({
         where: {
-          status: 'approved'
+          finalStatus: 'approved'
         }
       });
   
