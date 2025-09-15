@@ -3,7 +3,7 @@ const axios = require('axios');
 class OllamaService {
   constructor() {
     this.apiKey = process.env.GROQ_API_KEY;
-    this.model = "llama3-70b-8192"; // You can change to mixtral-8x7b-32768 for faster responses
+    this.model = "llama-3.3-70b-versatile"; // You can change to mixtral-8x7b-32768 for faster responses
   }
 
   // async generateCompletion(prompt, options = {}) {
