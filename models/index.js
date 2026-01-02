@@ -1,4 +1,7 @@
 const sequelize = require('../config/sequelizeConfig');
+const Company = require('./Company');
+const Subscription = require('./Subscription');
+const Payment = require('./Payment');
 const User = require('./User');
 const Department = require('./Department');
 const Role = require('./Role');
@@ -11,8 +14,41 @@ const KPIReport = require('./KPIReport');
 const KPIFeedback = require('./KPIFeedback');
 const RecommendedResource = require('./RecommendedResource');
 const AIInsight = require('./AIInsight');
+const Notification = require('./Notification');
+const Circular = require('./Circular');
+const RefreshToken = require('./RefreshToken');
 
-// Define associations
+// ==========================================
+// Company/Tenant Associations
+// ==========================================
+
+// Company has many subscriptions (history)
+Company.hasMany(Subscription, { foreignKey: 'companyId', as: 'subscriptions' });
+Subscription.belongsTo(Company, { foreignKey: 'companyId', as: 'company' });
+
+// Company has many payments
+Company.hasMany(Payment, { foreignKey: 'companyId', as: 'payments' });
+Payment.belongsTo(Company, { foreignKey: 'companyId', as: 'company' });
+
+// Subscription has many payments
+Subscription.hasMany(Payment, { foreignKey: 'subscriptionId', as: 'payments' });
+Payment.belongsTo(Subscription, { foreignKey: 'subscriptionId', as: 'subscription' });
+
+// Company has many users
+Company.hasMany(User, { foreignKey: 'companyId', as: 'users' });
+User.belongsTo(Company, { foreignKey: 'companyId', as: 'company' });
+
+// Company has many departments
+Company.hasMany(Department, { foreignKey: 'companyId', as: 'departments' });
+Department.belongsTo(Company, { foreignKey: 'companyId', as: 'company' });
+
+// Company has many roles
+Company.hasMany(Role, { foreignKey: 'companyId', as: 'roles' });
+Role.belongsTo(Company, { foreignKey: 'companyId', as: 'company' });
+
+// ==========================================
+// Original Associations (within tenant)
+// ==========================================
 
 // Department associations
 Department.hasMany(User, { foreignKey: 'departmentId', as: 'users' });
@@ -85,9 +121,19 @@ KPIAssignment.hasMany(AIInsight, { foreignKey: 'kpiAssignmentId' });
 AIInsight.hasMany(RecommendedResource, { foreignKey: 'insightId', as: 'recommendedResources' });
 RecommendedResource.belongsTo(AIInsight, { foreignKey: 'insightId', as: 'insight' });
 
+// Notification associations
+Notification.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+User.hasMany(Notification, { foreignKey: 'userId', as: 'notifications' });
+
+// RefreshToken associations
+RefreshToken.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+User.hasMany(RefreshToken, { foreignKey: 'userId', as: 'refreshTokens' });
 
 module.exports = {
   sequelize,
+  Company,
+  Subscription,
+  Payment,
   User,
   Department,
   Role,
@@ -99,6 +145,8 @@ module.exports = {
   KPIReport,
   KPIFeedback,
   AIInsight,
-  RecommendedResource
+  RecommendedResource,
+  Notification,
+  Circular,
+  RefreshToken
 };
-

@@ -33,8 +33,8 @@ function calculateStatistics(kpiAssignment, reports) {
   let currentValue = 0, avgValue = 0, bestValue = 0, trend = 0, totalValue = 0;
 
   if (reports.length > 0) {
-    currentValue = reports[0].actualValue;
-    totalValue = reports.reduce((sum, r) => sum + r.actualValue, 0);
+    currentValue = reports[0].actualValue; // Latest report value
+    totalValue = reports.reduce((sum, r) => sum + r.actualValue, 0); // Sum of all reports
     avgValue = totalValue / reports.length;
     bestValue = Math.max(...reports.map(r => r.actualValue));
 
@@ -44,9 +44,13 @@ function calculateStatistics(kpiAssignment, reports) {
     }
   }
 
-  const progress = kpiAssignment.targetValue > 0 
-    ? Math.min(100, (currentValue / kpiAssignment.targetValue) * 100) 
-    : 0;
+  // Progress calculation: use totalValue (cumulative) vs targetValue
+  // When totalValue >= targetValue, progress should be exactly 100
+  let progress = 0;
+  if (kpiAssignment.targetValue > 0) {
+    progress = (totalValue / kpiAssignment.targetValue) * 100;
+    progress = Math.min(100, Math.round(progress * 100) / 100); // Cap at 100, round to 2 decimals
+  }
 
   return { currentValue, avgValue, bestValue, trend, progress, totalValue };
 }

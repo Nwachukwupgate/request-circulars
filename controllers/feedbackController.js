@@ -1,4 +1,4 @@
-const { KPIAssignment, KPITemplate, KPIReport, KPIFeedback, User, AIInsight, RecommendedResource, Department, Role } = require('../models');
+const { KPIAssignment, KPITemplate, KPIReport, KPIFeedback, User, AIInsight, RecommendedResource, Department, Role, Notification } = require('../models');
 const ollamaService = require('../services/OllamaService')
 const { Op } = require('sequelize');
 const InsightService = require('../services/insightService')
@@ -280,10 +280,22 @@ exports.getDailyReminder = async (req, res) => {
       limit: 3
     });
 
+    // Calculate total value from all reports (cumulative progress)
+    const totalValue = reports.reduce((sum, r) => sum + (r.actualValue || 0), 0);
+    const currentValue = reports.length > 0 ? reports[0].actualValue : 0;
+    
+    // Progress: use totalValue vs targetValue
+    let progress = 0;
+    if (urgentKPI.targetValue > 0) {
+      progress = (totalValue / urgentKPI.targetValue) * 100;
+      progress = Math.min(100, Math.round(progress * 100) / 100);
+    }
+
     const kpiData = {
       assignment: urgentKPI,
       template: urgentKPI.KPITemplate,
-      currentValue: reports.length > 0 ? reports[0].actualValue : 0,
+      currentValue,
+      totalValue,
       targetValue: urgentKPI.targetValue,
       dueDate: urgentKPI.dueDate
     };
@@ -295,7 +307,10 @@ exports.getDailyReminder = async (req, res) => {
       urgentKPI: {
         id: urgentKPI.id,
         title: urgentKPI.KPITemplate.title,
-        progress: reports.length > 0 ? (reports[0].actualValue / urgentKPI.targetValue) * 100 : 0,
+        progress,
+        currentValue,
+        totalValue,
+        targetValue: urgentKPI.targetValue,
         daysUntilDue: Math.ceil((new Date(urgentKPI.dueDate) - new Date()) / (1000 * 60 * 60 * 24)),
         riskLevel: latestInsight?.riskLevel || 'medium'
       },
@@ -379,7 +394,8 @@ exports.getPredictiveAnalysis = async (req, res) => {
       });
     }
 
-    // Calculate trend and velocity
+    // Calculate total value from all reports (cumulative)
+    const totalValue = reports.reduce((sum, r) => sum + (r.actualValue || 0), 0);
     const currentValue = reports[reports.length - 1].actualValue;
     const progressData = reports.map((report, index) => ({
       period: index + 1,
@@ -410,9 +426,19 @@ exports.getPredictiveAnalysis = async (req, res) => {
     else if (completionProbability < 70) riskLevel = 'high';
     else if (completionProbability < 85) riskLevel = 'medium';
 
+    // Current progress using totalValue (cumulative) vs targetValue
+    let currentProgress = 0;
+    if (kpiAssignment.targetValue > 0) {
+      currentProgress = (totalValue / kpiAssignment.targetValue) * 100;
+      currentProgress = Math.min(100, Math.round(currentProgress * 100) / 100);
+    }
+
     const analysis = {
       canPredict: true,
-      currentProgress: (currentValue / kpiAssignment.targetValue) * 100,
+      currentProgress,
+      totalValue,
+      currentValue,
+      targetValue: kpiAssignment.targetValue,
       predictedFinalValue: predictedValue,
       completionProbability,
       riskLevel,
@@ -498,6 +524,159 @@ function generateRecommendedActions(probability, riskLevel, daysUntilDue) {
   return actions;
 }
 
+// Get Growth Library resources for user (based on department, KPIs, and general recommendations)
+exports.getGrowthLibraryResources = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { search = '', type = 'all', category = '', limit = 20 } = req.query;
+
+    // Get user's profile with department
+    const user = await User.findByPk(userId, {
+      include: [
+        { model: Department, as: 'department', attributes: ['id', 'name'] },
+        { model: Role, as: 'role', attributes: ['id', 'name'] }
+      ]
+    });
+
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Get user's active KPI assignments (pending and in_progress are the active statuses)
+    const kpiAssignments = await KPIAssignment.findAll({
+      where: { 
+        staffId: userId,
+        status: { [Op.in]: ['pending', 'in_progress'] }
+      },
+      include: [
+        { model: KPITemplate, attributes: ['id', 'title', 'description'] },
+        { 
+          model: KPIReport, 
+          as: 'KPIReports',
+          attributes: ['actualValue'],
+          order: [['reportDate', 'DESC']],
+          limit: 1
+        }
+      ]
+    });
+
+    // Calculate user's overall performance
+    let totalProgress = 0;
+    let kpiCount = kpiAssignments.length;
+    const kpiTemplateIds = [];
+
+    kpiAssignments.forEach(assignment => {
+      const totalValue = assignment.KPIReports?.reduce((sum, r) => sum + (r.actualValue || 0), 0) || 0;
+      const progress = assignment.targetValue > 0 ? (totalValue / assignment.targetValue) * 100 : 0;
+      totalProgress += Math.min(100, progress);
+      kpiTemplateIds.push(assignment.kpiTemplateId);
+    });
+
+    const avgProgress = kpiCount > 0 ? totalProgress / kpiCount : 0;
+
+    // Build query for resources
+    let whereClause = {
+      isActive: true
+    };
+
+    // Filter by type if specified
+    if (type && type !== 'all') {
+      whereClause.type = type;
+    }
+
+    // Search filter
+    if (search) {
+      whereClause[Op.or] = [
+        { title: { [Op.iLike]: `%${search}%` } },
+        { description: { [Op.iLike]: `%${search}%` } },
+        { category: { [Op.iLike]: `%${search}%` } }
+      ];
+    }
+
+    // Category filter
+    if (category) {
+      whereClause.category = { [Op.iLike]: `%${category}%` };
+    }
+
+    // Get all matching resources
+    const allResources = await RecommendedResource.findAll({
+      where: whereClause,
+      order: [
+        ['priority', 'DESC'],
+        ['aiGenerated', 'DESC'],
+        ['avgRating', 'DESC'],
+        ['createdAt', 'DESC']
+      ],
+      limit: parseInt(limit) * 2 // Get more to categorize
+    });
+
+    // Categorize resources
+    const personalizedResources = allResources.filter(r => 
+      r.suggestedForUserId === userId ||
+      (r.suggestedForDepartmentId && r.suggestedForDepartmentId === user.department?.id) ||
+      (r.suggestedForRoleId && r.suggestedForRoleId === user.role?.id) ||
+      (r.suggestedForKpiId && kpiTemplateIds.includes(r.suggestedForKpiId))
+    );
+
+    const generalResources = allResources.filter(r => 
+      r.systemRecommended || 
+      (!r.suggestedForUserId && !r.suggestedForDepartmentId && !r.suggestedForRoleId && !r.suggestedForKpiId)
+    );
+
+    // Determine recommended status based on relevance
+    const formatResource = (resource, isRecommended = false) => ({
+      id: resource.id,
+      title: resource.title,
+      description: resource.description,
+      url: resource.url,
+      type: resource.type,
+      category: resource.category || 'General',
+      difficulty: resource.difficulty,
+      estimatedDuration: resource.estimatedDuration || 'Varies',
+      priority: resource.priority,
+      tags: resource.tags || [],
+      rating: resource.avgRating || 0,
+      usageCount: resource.usageCount || 0,
+      aiGenerated: resource.aiGenerated,
+      recommended: isRecommended,
+      createdAt: resource.createdAt
+    });
+
+    // Format response
+    const recommended = personalizedResources.slice(0, Math.ceil(parseInt(limit) / 2)).map(r => formatResource(r, true));
+    const general = generalResources.slice(0, Math.floor(parseInt(limit) / 2)).map(r => formatResource(r, false));
+
+    // Get unique categories for filtering
+    const categories = [...new Set(allResources.map(r => r.category).filter(Boolean))];
+
+    res.json({
+      user: {
+        id: user.id,
+        name: `${user.firstName} ${user.surname}`,
+        department: user.department?.name || 'General',
+        role: user.role?.name || 'Staff',
+        activeKPIs: kpiCount,
+        averageProgress: Math.round(avgProgress)
+      },
+      resources: {
+        recommended,
+        general
+      },
+      categories,
+      totalCount: allResources.length,
+      filters: {
+        search,
+        type,
+        category
+      }
+    });
+
+  } catch (error) {
+    console.error('Error fetching growth library resources:', error);
+    res.status(500).json({ message: 'Failed to fetch resources', error: error.message });
+  }
+};
+
 exports.createKpiFeedback = async (req, res) => {
   try {
     const { reportId, managerComment, kpiAssignmentId, recommendation, userId } = req.body;
@@ -565,6 +744,288 @@ exports.createKpiReport = async (req, res) => {
   }
 };
 
+// Manager submits remark/feedback for a staff's KPI
+exports.submitManagerRemark = async (req, res) => {
+  try {
+    const { kpiAssignmentId } = req.params;
+    const { comment, recommendation, rating } = req.body;
+    const managerId = req.user.id;
+
+    // Verify the manager is the one who assigned this KPI
+    const assignment = await KPIAssignment.findOne({
+      where: { id: kpiAssignmentId },
+      include: [
+        { model: KPITemplate },
+        { model: User, as: 'staff', attributes: ['id', 'firstName', 'surname', 'email'] }
+      ]
+    });
+
+    if (!assignment) {
+      return res.status(404).json({ message: 'KPI assignment not found' });
+    }
+
+    // Get the latest report to attach feedback to
+    const latestReport = await KPIReport.findOne({
+      where: { kpiAssignmentId },
+      order: [['reportDate', 'DESC']]
+    });
+
+    // Create manager feedback
+    const feedback = await KPIFeedback.create({
+      reportId: latestReport?.id || null,
+      managerComment: comment,
+      recommendation: recommendation,
+      systemFeedback: null // Will be filled by AI later
+    });
+
+    // Get manager info
+    const manager = await User.findByPk(managerId, {
+      attributes: ['id', 'firstName', 'surname']
+    });
+
+    // Create notification for the staff member
+    await Notification.create({
+      userId: assignment.staffId,
+      type: 'kpi_feedback_received',
+      title: 'Manager Feedback Received',
+      message: `${manager.firstName} ${manager.surname} provided feedback on your KPI: "${assignment.KPITemplate.title}".`,
+      referenceId: kpiAssignmentId,
+      referenceType: 'kpi_assignment',
+      priority: 'normal',
+      actionUrl: `/kpi/feedback/${kpiAssignmentId}`,
+      metadata: {
+        managerName: `${manager.firstName} ${manager.surname}`,
+        kpiTitle: assignment.KPITemplate.title,
+        comment: comment?.substring(0, 100)
+      }
+    });
+
+    res.status(201).json({
+      message: 'Remark submitted successfully',
+      data: {
+        id: feedback.id,
+        managerComment: feedback.managerComment,
+        recommendation: feedback.recommendation,
+        managerName: `${manager.firstName} ${manager.surname}`,
+        kpiTitle: assignment.KPITemplate.title,
+        staffName: `${assignment.staff.firstName} ${assignment.staff.surname}`,
+        createdAt: feedback.createdAt
+      }
+    });
+  } catch (error) {
+    console.error('Error submitting manager remark:', error);
+    res.status(500).json({ message: 'Failed to submit remark', error: error.message });
+  }
+};
+
+// Get all feedback for a KPI assignment (manager comments, staff requests, AI analysis)
+exports.getKpiFeedbackHistory = async (req, res) => {
+  try {
+    const { kpiAssignmentId } = req.params;
+
+    const assignment = await KPIAssignment.findOne({
+      where: { id: kpiAssignmentId },
+      include: [
+        { model: KPITemplate },
+        { model: User, as: 'staff', attributes: ['id', 'firstName', 'surname', 'email'] }
+      ]
+    });
+
+    if (!assignment) {
+      return res.status(404).json({ message: 'KPI assignment not found' });
+    }
+
+    // Get all reports for this assignment
+    const reports = await KPIReport.findAll({
+      where: { kpiAssignmentId },
+      order: [['reportDate', 'DESC']],
+      include: [
+        {
+          model: KPIFeedback,
+          attributes: ['id', 'managerComment', 'recommendation', 'systemFeedback', 'createdAt']
+        }
+      ]
+    });
+
+    // Get AI insights for this assignment
+    const aiInsights = await AIInsight.findAll({
+      where: { kpiAssignmentId },
+      order: [['createdAt', 'DESC']],
+      limit: 5
+    });
+
+    // Get manager info
+    const manager = await User.findByPk(assignment.assignedBy, {
+      attributes: ['id', 'firstName', 'surname']
+    });
+
+    // Compile all feedback
+    const managerFeedback = [];
+    const staffRequests = [];
+
+    reports.forEach(report => {
+      if (report.KPIFeedback) {
+        const fb = report.KPIFeedback;
+        if (fb.managerComment) {
+          managerFeedback.push({
+            id: fb.id,
+            comment: fb.managerComment,
+            recommendation: fb.recommendation,
+            reportDate: report.reportDate,
+            reportValue: report.actualValue,
+            createdAt: fb.createdAt
+          });
+        }
+        // Check if this is a feedback request from staff
+        if (fb.recommendation && fb.recommendation.startsWith('[FEEDBACK REQUEST]')) {
+          staffRequests.push({
+            id: fb.id,
+            message: fb.recommendation.replace('[FEEDBACK REQUEST] ', ''),
+            reportDate: report.reportDate,
+            createdAt: fb.createdAt,
+            status: fb.managerComment ? 'replied' : 'pending'
+          });
+        }
+      }
+    });
+
+    // Generate AI system analysis based on insights
+    const systemAnalysis = [];
+    if (aiInsights.length > 0) {
+      const latestInsight = aiInsights[0];
+      
+      if (latestInsight.analysisResult) {
+        systemAnalysis.push({
+          category: 'Performance Analysis',
+          icon: 'trending-up',
+          content: latestInsight.analysisResult
+        });
+      }
+      
+      if (latestInsight.actionItems && Array.isArray(latestInsight.actionItems)) {
+        systemAnalysis.push({
+          category: 'Improvement Areas',
+          icon: 'target',
+          content: latestInsight.actionItems.join('. ')
+        });
+      }
+
+      if (latestInsight.riskLevel) {
+        systemAnalysis.push({
+          category: 'Risk Assessment',
+          icon: 'alert',
+          content: `Current risk level: ${latestInsight.riskLevel}. ${
+            latestInsight.riskLevel === 'critical' ? 'Immediate attention required.' :
+            latestInsight.riskLevel === 'high' ? 'Close monitoring recommended.' :
+            latestInsight.riskLevel === 'medium' ? 'Continue current progress.' :
+            'On track for completion.'
+          }`
+        });
+      }
+    }
+
+    res.json({
+      kpi: {
+        id: assignment.id,
+        title: assignment.KPITemplate.title,
+        description: assignment.KPITemplate.description,
+        targetValue: assignment.targetValue,
+        staffName: `${assignment.staff.firstName} ${assignment.staff.surname}`
+      },
+      manager: manager ? {
+        id: manager.id,
+        name: `${manager.firstName} ${manager.surname}`
+      } : null,
+      managerFeedback,
+      staffRequests,
+      systemAnalysis,
+      aiInsights: aiInsights.map(insight => ({
+        id: insight.id,
+        type: insight.insightType,
+        riskLevel: insight.riskLevel,
+        confidenceScore: insight.confidenceScore,
+        analysis: insight.analysisResult,
+        recommendations: insight.recommendations,
+        actionItems: insight.actionItems,
+        createdAt: insight.createdAt
+      }))
+    });
+  } catch (error) {
+    console.error('Error fetching feedback history:', error);
+    res.status(500).json({ message: 'Failed to fetch feedback', error: error.message });
+  }
+};
+
+// Reply to a staff's feedback request
+exports.replyToFeedbackRequest = async (req, res) => {
+  try {
+    const { feedbackId } = req.params;
+    const { reply, recommendation } = req.body;
+    const managerId = req.user.id;
+
+    const feedback = await KPIFeedback.findByPk(feedbackId, {
+      include: [{
+        model: KPIReport,
+        as: 'report',
+        include: [{
+          model: KPIAssignment,
+          as: 'kpiAssignment',
+          include: [
+            { model: KPITemplate },
+            { model: User, as: 'staff', attributes: ['id', 'firstName', 'surname'] }
+          ]
+        }]
+      }]
+    });
+
+    if (!feedback) {
+      return res.status(404).json({ message: 'Feedback request not found' });
+    }
+
+    await feedback.update({
+      managerComment: reply,
+      recommendation: recommendation || feedback.recommendation
+    });
+
+    const manager = await User.findByPk(managerId, {
+      attributes: ['id', 'firstName', 'surname']
+    });
+
+    // Create notification for the staff member if we have the association
+    if (feedback.report?.kpiAssignment?.staffId) {
+      await Notification.create({
+        userId: feedback.report.kpiAssignment.staffId,
+        type: 'feedback_reply',
+        title: 'Feedback Reply Received',
+        message: `${manager.firstName} ${manager.surname} replied to your feedback request on "${feedback.report.kpiAssignment.KPITemplate?.title || 'your KPI'}".`,
+        referenceId: feedback.report.kpiAssignmentId,
+        referenceType: 'kpi_assignment',
+        priority: 'normal',
+        actionUrl: `/kpi/feedback/${feedback.report.kpiAssignmentId}`,
+        metadata: {
+          managerName: `${manager.firstName} ${manager.surname}`,
+          kpiTitle: feedback.report.kpiAssignment.KPITemplate?.title,
+          reply: reply?.substring(0, 100)
+        }
+      });
+    }
+
+    res.json({
+      message: 'Reply sent successfully',
+      data: {
+        id: feedback.id,
+        reply: feedback.managerComment,
+        recommendation: feedback.recommendation,
+        managerName: `${manager.firstName} ${manager.surname}`,
+        updatedAt: feedback.updatedAt
+      }
+    });
+  } catch (error) {
+    console.error('Error replying to feedback request:', error);
+    res.status(500).json({ message: 'Failed to send reply', error: error.message });
+  }
+};
+
 module.exports = {
   generateKPIInsights: exports.generateKPIInsights,
   getDailyReminder: exports.getDailyReminder,
@@ -573,5 +1034,9 @@ module.exports = {
   trackResourceUsage: exports.trackResourceUsage,
   createKpiFeedback: exports.createKpiFeedback,
   createKpiReport: exports.createKpiReport,
-  generateMyKPIInsights: exports.generateMyKPIInsights
+  generateMyKPIInsights: exports.generateMyKPIInsights,
+  submitManagerRemark: exports.submitManagerRemark,
+  getKpiFeedbackHistory: exports.getKpiFeedbackHistory,
+  replyToFeedbackRequest: exports.replyToFeedbackRequest,
+  getGrowthLibraryResources: exports.getGrowthLibraryResources
 };

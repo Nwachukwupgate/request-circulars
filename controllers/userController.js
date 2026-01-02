@@ -5,14 +5,15 @@ const Department = require('../models/Department');
 const Role = require('../models/Role');
 const transporter = require('../config/emailConfig');
 const { generatePassword } = require('../utils/emailTemplate');
-const sendEmail = require('../utils/sendEmail')
+const sendEmail = require('../utils/sendEmail');
+const cloudinary = require('../config/cloudinaryConfig');
 
 const getInitials = (firstName, surname) => {
   return `${firstName[0]}${surname[0]}`.toUpperCase();
 };
 
 exports.registerUser = async (req, res) => {
-  const { firstName, surname, email, departmentId, roleId, employeeType } = req.body;
+  const { firstName, surname, email, departmentId, roleId, employeeType, phone, bio, location, jobTitle } = req.body;
 
   try {
       // Validate department and role
@@ -29,11 +30,28 @@ exports.registerUser = async (req, res) => {
           return res.status(409).json({ message: 'Email already in use' });
       }
 
+      // Handle profile image upload if provided
+      let profileImageUrl = null;
+      if (req.file) {
+          try {
+              const result = await cloudinary.uploader.upload(req.file.path, {
+                  folder: 'profile-images',
+                  transformation: [
+                      { width: 300, height: 300, crop: 'fill', gravity: 'face' }
+                  ]
+              });
+              profileImageUrl = result.secure_url;
+          } catch (uploadError) {
+              console.error('Error uploading image:', uploadError);
+              // Continue without image if upload fails
+          }
+      }
+
       // Generate and hash password
       const password = generatePassword(email, firstName);
       const hashedPassword = await bcrypt.hash(password, 10);
 
-      // Create new user
+      // Create new user with all fields
       const newUser = await User.create({
           firstName,
           surname,
@@ -42,6 +60,11 @@ exports.registerUser = async (req, res) => {
           departmentId,
           roleId,
           employeeType,
+          phone: phone || null,
+          bio: bio || null,
+          location: location || null,
+          jobTitle: jobTitle || null,
+          profileImage: profileImageUrl,
       });
 
       // Generate JWT token
@@ -111,43 +134,181 @@ exports.getUserDetails = async (req, res) => {
     if (token.startsWith('Bearer ')) {
       token = token.split(' ')[1];
     }
-    console.log("token", token);
     
     // Verify and decode the token to get the user ID
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const userId = decoded.id;
-    // console.log("id", userId);
     
     // Find the user by ID and select only the relevant attributes
     const user = await User.findByPk(userId, {
-      attributes: ['id', 'firstName', 'surname', 'email', 'employeeType'],
+      attributes: ['id', 'firstName', 'surname', 'email', 'employeeType', 'profileImage', 'phone', 'bio', 'location', 'jobTitle', 'settings', 'lastActiveAt', 'createdAt'],
       include: [
         {
           model: Department,
-          as: 'department', // Alias must match the one used in User model association
+          as: 'department',
           attributes: ['id', 'name'],
         },
         {
           model: Role,
-          as: 'role', // Alias must match the one used in User model association
+          as: 'role',
           attributes: ['id', 'name'],
         },
       ],
     });
-
-    // console.log("user", user);
-    
 
     // If the user is not found, return a 404 error
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
 
+    // Update last active timestamp
+    await user.update({ lastActiveAt: new Date() });
+
     // Return the user details
     res.status(200).json(user);
   } catch (error) {
     console.error('Error fetching user details:', error);
     res.status(500).json({ message: 'Server error', error });
+  }
+};
+
+// Update user profile
+exports.updateProfile = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { firstName, surname, phone, bio, location, jobTitle } = req.body;
+
+    const user = await User.findByPk(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Update only allowed fields
+    await user.update({
+      firstName: firstName || user.firstName,
+      surname: surname || user.surname,
+      phone: phone !== undefined ? phone : user.phone,
+      bio: bio !== undefined ? bio : user.bio,
+      location: location !== undefined ? location : user.location,
+      jobTitle: jobTitle !== undefined ? jobTitle : user.jobTitle,
+    });
+
+    // Return updated user
+    const updatedUser = await User.findByPk(userId, {
+      attributes: ['id', 'firstName', 'surname', 'email', 'employeeType', 'profileImage', 'phone', 'bio', 'location', 'jobTitle', 'settings'],
+      include: [
+        { model: Department, as: 'department', attributes: ['id', 'name'] },
+        { model: Role, as: 'role', attributes: ['id', 'name'] },
+      ],
+    });
+
+    res.status(200).json({ message: 'Profile updated successfully', user: updatedUser });
+  } catch (error) {
+    console.error('Error updating profile:', error);
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+// Upload profile image
+exports.uploadProfileImage = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { image } = req.body;
+
+    if (!image) {
+      return res.status(400).json({ message: 'No image provided' });
+    }
+
+    const user = await User.findByPk(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Upload to cloudinary
+    const cloudinary = require('cloudinary').v2;
+    const { decode } = require('base64-arraybuffer');
+    
+    const arrayBuffer = decode(image.split(',')[1]);
+    const imageBuffer = Buffer.from(arrayBuffer);
+
+    const uploadImage = () =>
+      new Promise((resolve, reject) => {
+        const uploadStream = cloudinary.uploader.upload_stream(
+          { folder: 'profile-images', public_id: `user-${userId}`, overwrite: true },
+          (error, result) => {
+            if (error) return reject(error);
+            resolve(result.secure_url);
+          }
+        );
+        uploadStream.end(imageBuffer);
+      });
+
+    const imageUrl = await uploadImage();
+
+    // Update user profile image
+    await user.update({ profileImage: imageUrl });
+
+    res.status(200).json({ message: 'Profile image uploaded successfully', profileImage: imageUrl });
+  } catch (error) {
+    console.error('Error uploading profile image:', error);
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+// Update user settings (notification preferences)
+exports.updateSettings = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { settings } = req.body;
+
+    const user = await User.findByPk(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Merge new settings with existing
+    const updatedSettings = {
+      ...(user.settings || {}),
+      ...settings
+    };
+
+    await user.update({ settings: updatedSettings });
+
+    res.status(200).json({ message: 'Settings updated successfully', settings: updatedSettings });
+  } catch (error) {
+    console.error('Error updating settings:', error);
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+};
+
+// Get user settings
+exports.getSettings = async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const user = await User.findByPk(userId, {
+      attributes: ['settings']
+    });
+
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const defaultSettings = {
+      emailOnCircular: true,
+      emailOnRequest: true,
+      emailOnKpiAssigned: true,
+      emailOnKpiReminder: true,
+      emailOnFeedback: true,
+      pushNotifications: true,
+      weeklyDigest: false,
+      darkMode: false
+    };
+
+    res.status(200).json({ settings: user.settings || defaultSettings });
+  } catch (error) {
+    console.error('Error fetching settings:', error);
+    res.status(500).json({ message: 'Server error', error: error.message });
   }
 };
 
@@ -159,16 +320,19 @@ exports.getAllEmployees = async (req, res) => {
 
     // Use findAndCountAll to get employees with limit, offset, and sorting
     const { count, rows } = await User.findAndCountAll({
-      attributes: ['id', 'firstName', 'surname', 'email', 'employeeType'],
+      attributes: [
+        'id', 'firstName', 'surname', 'email', 'employeeType',
+        'profileImage', 'phone', 'bio', 'location', 'jobTitle', 'lastActiveAt', 'createdAt'
+      ],
       include: [
         {
           model: Department,
-          as: 'department', // Ensure this alias matches your association in the User model
+          as: 'department',
           attributes: ['id', 'name'],
         },
         {
           model: Role,
-          as: 'role', // Ensure this alias matches your association in the User model
+          as: 'role',
           attributes: ['id', 'name'],
         },
       ],
@@ -189,16 +353,19 @@ exports.getAllEmployees = async (req, res) => {
 exports.getEveryEmployee = async (req, res) => {
   try {
     const employees = await User.findAll({
-      attributes: ['id', 'firstName', 'surname', 'email', 'employeeType'],
+      attributes: [
+        'id', 'firstName', 'surname', 'email', 'employeeType',
+        'profileImage', 'phone', 'bio', 'location', 'jobTitle', 'lastActiveAt', 'createdAt'
+      ],
       include: [
         {
           model: Department,
-          as: 'department', // Ensure this alias matches your association in the User model
+          as: 'department',
           attributes: ['id', 'name'],
         },
         {
           model: Role,
-          as: 'role', // Ensure this alias matches your association in the User model
+          as: 'role',
           attributes: ['id', 'name'],
         },
       ],

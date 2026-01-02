@@ -2,6 +2,7 @@ const  KPITemplate  = require("../models/KPITemplate");
 const  KPIAssignment  = require("../models/KPIAssignment");
 const  KPIReport  = require("../models/KPIReport");
 const  KPIFeedback  = require("../models/KPIFeedback");
+const Notification = require('../models/Notification');
 const User = require('../models/User');
 const calculateKpiScore = require('../utils/scoreKpi');
 const getLeaderboard = require('../utils/leaderboard');
@@ -30,26 +31,35 @@ function getKpiStyles(title) {
 function formatKpiAssignments(assignments) {
   return assignments.map(assignment => {
     const reports = assignment.KPIReports || [];
-    const latestReport = assignment.KPIReports?.[0];
+    const latestReport = reports[0]; // Most recent report
 
+    // Total value = sum of all report values (cumulative)
     const totalValue = reports.reduce((sum, r) => sum + (r.actualValue || 0), 0);
+    
+    // Current value = latest single report value
+    const currentValue = latestReport ? latestReport.actualValue : 0;
 
-    // Progress %
+    // Progress %: totalValue vs targetValue
+    // When totalValue >= targetValue, progress = 100
     let progress = 0;
-    if (latestReport && assignment.targetValue > 0) {
-      progress = Math.min(100, Math.round((totalValue / assignment.targetValue) * 100));
+    if (assignment.targetValue > 0) {
+      progress = (totalValue / assignment.targetValue) * 100;
+      progress = Math.min(100, Math.round(progress * 100) / 100); // Cap at 100, 2 decimal precision
     }
 
-    // Status
+    // Status determination
     let status = 'In Progress';
     let statusClass = 'bg-blue-100 text-blue-800 border-blue-200';
 
     if (assignment.status === 'completed' || progress >= 100) {
       status = 'Completed';
       statusClass = 'bg-green-100 text-green-800 border-green-200';
-    } else if (assignment.dueDate && new Date(assignment.dueDate) < new Date()) {
+    } else if (assignment.dueDate && new Date(assignment.dueDate) < new Date() && progress < 100) {
       status = 'Overdue';
       statusClass = 'bg-red-100 text-red-800 border-red-200';
+    } else if (reports.length === 0) {
+      status = 'Not Started';
+      statusClass = 'bg-gray-100 text-gray-800 border-gray-200';
     }
 
     const styles = getKpiStyles(assignment.KPITemplate.title);
@@ -63,11 +73,13 @@ function formatKpiAssignments(assignments) {
       statusClass,
       progress,
       targetValue: assignment.targetValue,
-      actualValue: latestReport ? latestReport.actualValue : 0,
-      totalValue,
+      actualValue: totalValue, // Use totalValue as the "actual value" shown to users
+      currentValue, // Latest single report value
+      totalValue, // Sum of all reports
       priorityLevel: assignment.priorityLevel,
       assignedAt: assignment.assignedAt,
       metricType: assignment.KPITemplate.metricType,
+      reportsCount: reports.length,
       ...styles
     };
   });
@@ -354,6 +366,29 @@ exports.assignKPI = async (req, res) => {
     }
 
     const kpiAssignment = await KPIAssignment.create({ staffId: staffMember, kpiTemplateId: template, targetValue, priorityLevel: priority, description, dueDate, assignedBy });
+
+    // Get KPI template and assigner details for notification
+    const kpiTemplate = await KPITemplate.findByPk(template);
+    const assigner = await User.findByPk(assignedBy, { attributes: ['firstName', 'surname'] });
+
+    // Create notification for staff member
+    await Notification.create({
+      userId: staffMember,
+      type: 'kpi_assigned',
+      title: 'New KPI Assigned',
+      message: `${assigner.firstName} ${assigner.surname} assigned you a new KPI: "${kpiTemplate.title}". Target: ${targetValue}${dueDate ? `. Due: ${new Date(dueDate).toLocaleDateString()}` : ''}`,
+      referenceId: kpiAssignment.id,
+      referenceType: 'kpi_assignment',
+      priority: priority === 'high' ? 'high' : 'normal',
+      actionUrl: `/kpi/${kpiAssignment.id}`,
+      metadata: {
+        kpiTitle: kpiTemplate.title,
+        targetValue,
+        dueDate,
+        assignerName: `${assigner.firstName} ${assigner.surname}`,
+        priorityLevel: priority
+      }
+    });
 
     res.status(201).json({ message: 'KPI assigned successfully', data: kpiAssignment });
   } catch (error) {
@@ -929,6 +964,192 @@ exports.getLeaderboard = async (req, res) => {
   } catch (error) {
     console.error('Error fetching leaderboard:', error);
     res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+// Set milestone for KPI assignment
+exports.setMilestone = async (req, res) => {
+  try {
+    const { kpiAssignmentId } = req.params;
+    const { milestoneValue, milestoneNote, milestoneDate } = req.body;
+    const userId = req.user.id;
+
+    const assignment = await KPIAssignment.findOne({
+      where: { id: kpiAssignmentId, staffId: userId }
+    });
+
+    if (!assignment) {
+      return res.status(404).json({ message: 'KPI assignment not found or unauthorized' });
+    }
+
+    // Create a milestone report entry
+    const milestoneReport = await KPIReport.create({
+      staffId: userId,
+      kpiTemplateId: assignment.kpiTemplateId,
+      kpiAssignmentId: assignment.id,
+      actualValue: milestoneValue,
+      period: 'milestone',
+      notes: milestoneNote || `Milestone set for ${milestoneDate || new Date().toISOString().split('T')[0]}`,
+      reportDate: milestoneDate || new Date()
+    });
+
+    res.status(201).json({ 
+      message: 'Milestone set successfully', 
+      data: milestoneReport 
+    });
+  } catch (error) {
+    console.error('Error setting milestone:', error);
+    res.status(500).json({ message: 'Failed to set milestone', error: error.message });
+  }
+};
+
+// Request feedback from manager
+exports.requestFeedback = async (req, res) => {
+  try {
+    const { kpiAssignmentId } = req.params;
+    const { message } = req.body;
+    const userId = req.user.id;
+
+    const assignment = await KPIAssignment.findOne({
+      where: { id: kpiAssignmentId, staffId: userId },
+      include: [
+        { model: KPITemplate },
+        { model: User, as: 'staff', attributes: ['firstName', 'surname', 'email'] }
+      ]
+    });
+
+    if (!assignment) {
+      return res.status(404).json({ message: 'KPI assignment not found or unauthorized' });
+    }
+
+    // Get manager (assignedBy user)
+    const manager = await User.findByPk(assignment.assignedBy, {
+      attributes: ['id', 'firstName', 'surname', 'email']
+    });
+
+    if (!manager) {
+      return res.status(404).json({ message: 'Manager not found' });
+    }
+
+    // Get the latest report to attach feedback request to
+    const latestReport = await KPIReport.findOne({
+      where: { kpiAssignmentId: assignment.id },
+      order: [['reportDate', 'DESC']]
+    });
+
+    let feedbackRequest = null;
+    
+    if (latestReport) {
+      // Create feedback request attached to the latest report
+      feedbackRequest = await KPIFeedback.create({
+        reportId: latestReport.id,
+        systemFeedback: null,
+        managerComment: null,
+        recommendation: `[FEEDBACK REQUEST] ${message || 'Staff requested feedback on this KPI.'}`
+      });
+    }
+
+    // TODO: Send email notification to manager (can be implemented later)
+    // await sendFeedbackRequestEmail(manager.email, assignment, message);
+
+    res.status(201).json({ 
+      message: 'Feedback request sent successfully',
+      data: {
+        id: feedbackRequest?.id || null,
+        kpiTitle: assignment.KPITemplate.title,
+        manager: `${manager.firstName} ${manager.surname}`,
+        managerEmail: manager.email,
+        requestedAt: new Date(),
+        staffMessage: message
+      }
+    });
+  } catch (error) {
+    console.error('Error requesting feedback:', error);
+    res.status(500).json({ message: 'Failed to request feedback', error: error.message });
+  }
+};
+
+// Get performance history for a KPI assignment
+exports.getPerformanceHistory = async (req, res) => {
+  try {
+    const { kpiAssignmentId } = req.params;
+    const userId = req.user.id;
+
+    const assignment = await KPIAssignment.findOne({
+      where: { id: kpiAssignmentId, staffId: userId },
+      include: [
+        { model: KPITemplate, attributes: ['id', 'title', 'description', 'metricType'] }
+      ]
+    });
+
+    if (!assignment) {
+      return res.status(404).json({ message: 'KPI assignment not found or unauthorized' });
+    }
+
+    const reports = await KPIReport.findAll({
+      where: { kpiAssignmentId },
+      order: [['reportDate', 'DESC']],
+      include: [
+        {
+          model: KPIFeedback,
+          attributes: ['id', 'systemFeedback', 'managerComment', 'recommendation', 'createdAt']
+        }
+      ]
+    });
+
+    // Calculate statistics
+    const values = reports.map(r => r.actualValue);
+    const totalValue = values.reduce((sum, v) => sum + v, 0);
+    const avgValue = values.length > 0 ? totalValue / values.length : 0;
+    const maxValue = values.length > 0 ? Math.max(...values) : 0;
+    const minValue = values.length > 0 ? Math.min(...values) : 0;
+
+    // Calculate trend (comparing last 2 reports)
+    let trend = 0;
+    if (reports.length >= 2) {
+      trend = reports[0].actualValue - reports[1].actualValue;
+    }
+
+    // Calculate progress consistently
+    let currentProgress = 0;
+    if (assignment.targetValue > 0) {
+      currentProgress = (totalValue / assignment.targetValue) * 100;
+      currentProgress = Math.min(100, Math.round(currentProgress * 100) / 100);
+    }
+
+    res.json({
+      kpi: {
+        id: assignment.id,
+        title: assignment.KPITemplate.title,
+        targetValue: assignment.targetValue,
+        totalValue,
+        currentProgress
+      },
+      statistics: {
+        totalReports: reports.length,
+        totalValue,
+        avgValue: avgValue.toFixed(2),
+        maxValue,
+        minValue,
+        trend,
+        targetAchieved: currentProgress >= 100
+      },
+      reports: reports.map(r => ({
+        id: r.id,
+        actualValue: r.actualValue,
+        period: r.period,
+        notes: r.notes,
+        reportDate: r.reportDate,
+        feedback: r.KPIFeedback ? {
+          systemFeedback: r.KPIFeedback.systemFeedback,
+          managerComment: r.KPIFeedback.managerComment,
+          recommendation: r.KPIFeedback.recommendation
+        } : null
+      }))
+    });
+  } catch (error) {
+    console.error('Error fetching performance history:', error);
+    res.status(500).json({ message: 'Failed to fetch performance history', error: error.message });
   }
 };
 

@@ -3,6 +3,7 @@ const User = require('../models/User');
 const Department = require('../models/Department');
 const Role = require('../models/Role');
 const RequestApprover = require('../models/RequestApprover');
+const Notification = require('../models/Notification');
 const cloudinary = require('cloudinary').v2;
 const { decode } = require('base64-arraybuffer');
 const { Op } = require('sequelize');
@@ -184,7 +185,7 @@ exports.createRequest = async (req, res) => {
       paymentMethod,
       supportingDocuments,
       issueTitle,
-      urgencyLevel,
+      urgencyLevel: urgencyLevel ? urgencyLevel.toLowerCase() : null,
       deviceName,
       location,
       requestedItem,
@@ -891,6 +892,22 @@ exports.updateRequestStatus = async (req, res) => {
       `
     });
 
+    // Create notification for the requester
+    const approverUser = await User.findByPk(userId, { attributes: ['firstName', 'surname'] });
+    const approverName = `${approverUser.firstName} ${approverUser.surname}`;
+    
+    await Notification.create({
+      userId: request.userId,
+      type: status === 'approved' ? 'request_approved' : 'request_rejected',
+      title: status === 'approved' ? 'Request Approved' : 'Request Rejected',
+      message: `Your request for "${itemName}" has been ${status} by ${approverName}.${comment ? ` Comment: "${comment}"` : ''}`,
+      referenceId: request.id,
+      referenceType: 'request',
+      priority: status === 'rejected' ? 'high' : 'normal',
+      actionUrl: `/requests/${request.id}`,
+      metadata: { approverName, itemName, comment, status }
+    });
+
     // Notify the next approver if not rejected
     if (status !== 'rejected' && request.finalStatus === 'pending') {
       const nextApprover = requestApprovers.find(ra => ra.approvalStatus === 'pending');
@@ -898,7 +915,7 @@ exports.updateRequestStatus = async (req, res) => {
       if (nextApprover) {
         const nextApproverUser = await User.findOne({
           where: { roleId: nextApprover.roleId },
-          attributes: ['email']
+          attributes: ['id', 'email']
         });
 
         if (nextApproverUser) {
@@ -912,6 +929,23 @@ exports.updateRequestStatus = async (req, res) => {
               <p>You are next in line to approve this request. Kindly log in and take action.</p>
               <p>Internalops Pro Loves You.</p>
             `,
+          });
+
+          // Create notification for next approver
+          await Notification.create({
+            userId: nextApproverUser.id,
+            type: 'request_submitted',
+            title: 'Request Pending Your Approval',
+            message: `A request for "${itemName}" from ${requestee.firstName} ${requestee.surname} needs your approval.`,
+            referenceId: request.id,
+            referenceType: 'request',
+            priority: 'high',
+            actionUrl: `/requests/${request.id}`,
+            metadata: { 
+              requesterName: `${requestee.firstName} ${requestee.surname}`,
+              itemName,
+              previousApprover: approverName
+            }
           });
         }
       }

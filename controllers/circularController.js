@@ -3,6 +3,7 @@ const Department = require('../models/Department');
 const Role = require('../models/Role');
 const User = require('../models/User');
 const Response = require('../models/Response');
+const Notification = require('../models/Notification');
 const cloudinary = require('cloudinary').v2;
 const { decode } = require('base64-arraybuffer');
 const { sendCircularEmail } = require('../utils/emailSender');
@@ -54,6 +55,23 @@ exports.createCircular = async (req, res) => {
     const circular = await Circular.create({ title, body, eventName, attachment: imageUrl, targetType, target });
 
     await sendCircularEmail(targetUsers, { title, body, eventName, imageUrl });
+
+    // Create notifications for all target users
+    if (targetUsers && targetUsers.length > 0) {
+      const notifications = targetUsers.map(user => ({
+        userId: user.id,
+        type: 'circular_published',
+        title: 'New Circular Published',
+        message: `A new circular "${title}" has been published.${eventName ? ` Event: ${eventName}` : ''}`,
+        referenceId: circular.id,
+        referenceType: 'circular',
+        priority: 'normal',
+        actionUrl: `/circulars/${circular.id}`,
+        metadata: { circularTitle: title, eventName }
+      }));
+
+      await Notification.bulkCreate(notifications);
+    }
 
     res.status(201).json({ message: 'Circular created and emails sent.', circular });
   } catch (error) {
