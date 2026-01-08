@@ -132,8 +132,18 @@ async function fetchUserKpiData(userId) {
 exports.createTemplate = async (req, res) => {
   try {
     const userId = req.user.id;
-    const user = await User.findByPk(userId, {
-      include: ['role', 'department']
+    const companyId = req.user?.companyId;
+
+    if (!companyId) {
+      return res.status(403).json({ message: 'Company context required' });
+    }
+
+    const user = await User.findOne({
+      where: { id: userId, companyId },
+      include: [
+        { model: Role, as: 'role', where: { companyId }, required: false },
+        { model: Department, as: 'department', where: { companyId }, required: false }
+      ]
     });
 
     if (!user) return res.status(404).json({ message: 'User not found' });
@@ -149,6 +159,16 @@ exports.createTemplate = async (req, res) => {
 
     if (deptName === 'executive' && !departmentId) {
       return res.status(400).json({ message: 'Department is required for executive users' });
+    }
+
+    // Verify department belongs to company
+    if (departmentId) {
+      const dept = await Department.findOne({
+        where: { id: departmentId, companyId }
+      });
+      if (!dept) {
+        return res.status(400).json({ message: 'Department does not belong to your company' });
+      }
     }
 
     const kpi = await KPITemplate.create({
@@ -169,19 +189,42 @@ exports.getKpiTemplates = async (req, res) => {
   try {
     const { search = '', departmentId = '', metricType = '', page = 1, limit = 10 } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
+    const companyId = req.user?.companyId;
+
+    if (!companyId) {
+      return res.status(403).json({ message: 'Company context required' });
+    }
 
     const userId = req.user.id;
-    const user = await User.findByPk(userId, {
-      include: ['role', 'department']
+    const user = await User.findOne({
+      where: { id: userId, companyId },
+      include: [
+        { model: Role, as: 'role', where: { companyId }, required: false },
+        { model: Department, as: 'department', where: { companyId }, required: false }
+      ]
     });
 
+    // Get all company departments
+    const companyDepartments = await Department.findAll({
+      where: { companyId },
+      attributes: ['id']
+    });
+    const companyDepartmentIds = companyDepartments.map(d => d.id);
+
     // Build filter conditions
-    const whereConditions = {};
+    const whereConditions = {
+      departmentId: { [Op.in]: companyDepartmentIds } // Only templates from company departments
+    };
 
     if (search) {
-      whereConditions[Op.or] = [
-        { title: { [Op.iLike]: `%${search}%` } },
-        { description: { [Op.iLike]: `%${search}%` } },
+      whereConditions[Op.and] = [
+        { departmentId: { [Op.in]: companyDepartmentIds } },
+        {
+          [Op.or]: [
+            { title: { [Op.iLike]: `%${search}%` } },
+            { description: { [Op.iLike]: `%${search}%` } },
+          ]
+        }
       ];
     }
 
@@ -193,7 +236,10 @@ exports.getKpiTemplates = async (req, res) => {
     if (user.department?.name !== 'Executive' && user.role?.name === 'HOD') {
       whereConditions.departmentId = user.department.id;
     } else if (departmentId) {
-      whereConditions.departmentId = departmentId;
+      // Verify department belongs to company
+      if (companyDepartmentIds.includes(parseInt(departmentId))) {
+        whereConditions.departmentId = departmentId;
+      }
     }
 
     // Query KpiTemplates with pagination and filtering
@@ -203,11 +249,15 @@ exports.getKpiTemplates = async (req, res) => {
         {
           model: Department,
           attributes: ['id', 'name'],
+          where: { companyId },
+          required: true
         },
         {
           model: User,
           as: 'creator',
           attributes: ['id', 'firstName', 'surname'],
+          where: { companyId },
+          required: false
         },
       ],
       offset,
@@ -656,22 +706,35 @@ exports.getKPIDetailById = async (req, res) => {
 
 exports.getDashboardSummary = async (req, res) => {
   try {
-    const { role, departmentId, id: userId } = req.user;
+    const { role, departmentId, id: userId, companyId } = req.user;
     const { page = 1, limit = 10, search = '' } = req.query;
     const offset = (page - 1) * limit;
 
-    const user = await User.findByPk(userId, {
-      include: ['role', 'department']
+    if (!companyId) {
+      return res.status(403).json({ message: 'Company context required' });
+    }
+
+    const user = await User.findOne({
+      where: { id: userId, companyId },
+      include: [
+        { model: Role, as: 'role', where: { companyId }, required: false },
+        { model: Department, as: 'department', where: { companyId }, required: false }
+      ]
     });
 
     const roleName = user?.role?.name?.toLowerCase() || '';
     const isExecutive = roleName === 'executive';
-    const userWhere = isExecutive ? {} : { departmentId };
+    const userWhere = isExecutive ? { companyId } : { departmentId, companyId };
 
     if (search) {
-      userWhere[Op.or] = [
-        { firstName: { [Op.iLike]: `%${search}%` } },
-        { surname: { [Op.iLike]: `%${search}%` } }
+      userWhere[Op.and] = [
+        isExecutive ? { companyId } : { departmentId, companyId },
+        {
+          [Op.or]: [
+            { firstName: { [Op.iLike]: `%${search}%` } },
+            { surname: { [Op.iLike]: `%${search}%` } }
+          ]
+        }
       ];
     }
 
@@ -682,7 +745,9 @@ exports.getDashboardSummary = async (req, res) => {
         {
           model: Department,
           attributes: ['name'],
-          as: 'department'
+          as: 'department',
+          where: { companyId },
+          required: false
         },
         {
           model: KPIAssignment,

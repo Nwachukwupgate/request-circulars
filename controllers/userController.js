@@ -14,14 +14,23 @@ const getInitials = (firstName, surname) => {
 
 exports.registerUser = async (req, res) => {
   const { firstName, surname, email, departmentId, roleId, employeeType, phone, bio, location, jobTitle } = req.body;
+  const companyId = req.user?.companyId;
+
+  if (!companyId) {
+    return res.status(403).json({ message: 'Company context required' });
+  }
 
   try {
-      // Validate department and role
-      const department = await Department.findByPk(departmentId);
-      const role = await Role.findByPk(roleId);
+      // Validate department and role belong to the same company
+      const department = await Department.findOne({ 
+        where: { id: departmentId, companyId } 
+      });
+      const role = await Role.findOne({ 
+        where: { id: roleId, companyId } 
+      });
 
       if (!department || !role) {
-          return res.status(400).json({ message: 'Invalid department or role' });
+          return res.status(400).json({ message: 'Invalid department or role, or they do not belong to your company' });
       }
 
       // Check if email already exists
@@ -51,12 +60,13 @@ exports.registerUser = async (req, res) => {
       const password = generatePassword(email, firstName);
       const hashedPassword = await bcrypt.hash(password, 10);
 
-      // Create new user with all fields
+      // Create new user with all fields including companyId
       const newUser = await User.create({
           firstName,
           surname,
           email,
           password: hashedPassword,
+          companyId,
           departmentId,
           roleId,
           employeeType,
@@ -314,12 +324,19 @@ exports.getSettings = async (req, res) => {
 
 exports.getAllEmployees = async (req, res) => {
   try {
+    const companyId = req.user?.companyId;
+    
+    if (!companyId) {
+      return res.status(403).json({ message: 'Company context required' });
+    }
+
     // Extract pagination parameters from the request query
     const limit = parseInt(req.query.limit, 10) || 10; // Default to 10 employees per page
     const offset = parseInt(req.query.offset, 10) || 0; // Default to starting at the first employee
 
     // Use findAndCountAll to get employees with limit, offset, and sorting
     const { count, rows } = await User.findAndCountAll({
+      where: { companyId },
       attributes: [
         'id', 'firstName', 'surname', 'email', 'employeeType',
         'profileImage', 'phone', 'bio', 'location', 'jobTitle', 'lastActiveAt', 'createdAt'
@@ -329,11 +346,15 @@ exports.getAllEmployees = async (req, res) => {
           model: Department,
           as: 'department',
           attributes: ['id', 'name'],
+          where: { companyId },
+          required: false
         },
         {
           model: Role,
           as: 'role',
           attributes: ['id', 'name'],
+          where: { companyId },
+          required: false
         },
       ],
       order: [['createdAt', 'DESC']], // Order by creation date, newest first
@@ -352,7 +373,14 @@ exports.getAllEmployees = async (req, res) => {
 
 exports.getEveryEmployee = async (req, res) => {
   try {
+    const companyId = req.user?.companyId;
+    
+    if (!companyId) {
+      return res.status(403).json({ message: 'Company context required' });
+    }
+
     const employees = await User.findAll({
+      where: { companyId },
       attributes: [
         'id', 'firstName', 'surname', 'email', 'employeeType',
         'profileImage', 'phone', 'bio', 'location', 'jobTitle', 'lastActiveAt', 'createdAt'
@@ -362,11 +390,15 @@ exports.getEveryEmployee = async (req, res) => {
           model: Department,
           as: 'department',
           attributes: ['id', 'name'],
+          where: { companyId },
+          required: false
         },
         {
           model: Role,
           as: 'role',
           attributes: ['id', 'name'],
+          where: { companyId },
+          required: false
         },
       ],
       order: [['createdAt', 'DESC']], // Order by creation date, newest first
@@ -381,30 +413,54 @@ exports.getEveryEmployee = async (req, res) => {
 
 exports.getAccessibleUsers = async (req, res) => {
   try {
-    const { id, role, departmentId } = req.user;
+    const { id, role, departmentId, companyId } = req.user;
+    
+    if (!companyId) {
+      return res.status(403).json({ message: 'Company context required' });
+    }
+
     const roleName = role.name.toLowerCase();
 
     let users;
 
     if (roleName === 'hod') {
-      // HOD sees only users in their department
+      // HOD sees only users in their department within their company
       users = await User.findAll({
-        where: { departmentId },
-        include: [{ model: Department, as: 'department', attributes: ['name'] }]
+        where: { departmentId, companyId },
+        include: [{ 
+          model: Department, 
+          as: 'department', 
+          attributes: ['name'],
+          where: { companyId },
+          required: false
+        }]
       });
     } else {
       // Need to fetch department name to check for "executive"
       const userWithDept = await User.findByPk(id, {
-        include: [{ model: Department, as: 'department', attributes: ['name'] }]
+        include: [{ 
+          model: Department, 
+          as: 'department', 
+          attributes: ['name'],
+          where: { companyId },
+          required: false
+        }]
       });
 
       if (!userWithDept || !userWithDept.department || userWithDept.department.name.toLowerCase() !== 'executive') {
         return res.status(403).json({ message: 'Access denied. You must be an HOD or in the Executive department.' });
       }
 
-      // Executive sees all users
+      // Executive sees all users in their company
       users = await User.findAll({
-        include: [{ model: Department, as: 'department', attributes: ['name'] }]
+        where: { companyId },
+        include: [{ 
+          model: Department, 
+          as: 'department', 
+          attributes: ['name'],
+          where: { companyId },
+          required: false
+        }]
       });
     }
 

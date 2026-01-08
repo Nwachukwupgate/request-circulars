@@ -366,9 +366,23 @@ exports.createRequest = async (req, res) => {
 exports.getAllRequests = async (req, res) => {
   try {
     const user = req.user;
+    const companyId = user?.companyId;
     const { filter, startDate, endDate, requestType } = req.query;
 
-    let whereCondition = {};
+    if (!companyId) {
+      return res.status(403).json({ message: 'Company context required' });
+    }
+
+    // Get all users in the company to filter requests
+    const companyUsers = await User.findAll({
+      where: { companyId },
+      attributes: ['id']
+    });
+    const companyUserIds = companyUsers.map(u => u.id);
+
+    let whereCondition = {
+      userId: { [Op.in]: companyUserIds } // Only requests from company users
+    };
 
     // Date-based filter
     if (filter === 'today') {
@@ -400,17 +414,23 @@ exports.getAllRequests = async (req, res) => {
         {
           model: User,
           as: 'user',
-          attributes: ['id', 'firstName', 'surname', 'email']
+          attributes: ['id', 'firstName', 'surname', 'email'],
+          where: { companyId },
+          required: true
         },
         {
           model: Department,
           as: 'requestDepartment',
-          attributes: ['name']
+          attributes: ['name'],
+          where: { companyId },
+          required: false
         },
         {
           model: Role,
           as: 'role',
-          attributes: ['name']
+          attributes: ['name'],
+          where: { companyId },
+          required: false
         },
         {
           model: RequestApprover,
@@ -418,12 +438,16 @@ exports.getAllRequests = async (req, res) => {
           include: [
             {
               model: Role,
-              attributes: ['id', 'name']
+              attributes: ['id', 'name'],
+              where: { companyId },
+              required: false
             },
             {
               model: User,
               as: 'user',
-              attributes: ['id', 'firstName', 'surname', 'email']
+              attributes: ['id', 'firstName', 'surname', 'email'],
+              where: { companyId },
+              required: false
             }
           ]
         }
@@ -471,14 +495,21 @@ exports.getAllRequests = async (req, res) => {
 exports.getRequestById = async (req, res) => {
   const { id } = req.params;
   const user = req.user;
+  const companyId = user?.companyId;
+
+  if (!companyId) {
+    return res.status(403).json({ message: 'Company context required' });
+  }
 
   try {
+    // First verify the request belongs to a user in the same company
     const request = await Request.findByPk(id, {
       include: [
         {
           model: User,
           as: 'user',
-          attributes: ['id', 'firstName', 'surname', 'email']
+          attributes: ['id', 'firstName', 'surname', 'email', 'companyId'],
+          required: true
         },
         {
           model: Department,
@@ -501,7 +532,7 @@ exports.getRequestById = async (req, res) => {
             {
               model: User,
               as: 'user',
-              attributes: ['id', 'firstName', 'surname', 'email']
+              attributes: ['id', 'firstName', 'surname', 'email', 'companyId']
             }
           ]
         }
@@ -512,10 +543,15 @@ exports.getRequestById = async (req, res) => {
       return res.status(404).json({ message: 'Request not found' });
     }
 
+    // Verify request belongs to the same company
+    if (request.user.companyId !== companyId) {
+      return res.status(403).json({ message: 'Forbidden: This request does not belong to your company.' });
+    }
+
     // Authorization check: requester or approver
     const isOwner = request.userId === user.id;
     const isApprover = (request.approvers || []).some(
-      (approver) => approver.userId === user.id
+      (approver) => approver.userId === user.id && approver.user?.companyId === companyId
     );
 
     if (!isOwner && !isApprover) {

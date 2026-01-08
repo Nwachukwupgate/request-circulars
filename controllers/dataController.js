@@ -4,31 +4,72 @@ const Circular = require('../models/Circular');
 const Department = require('../models/Department');
 const DailyStats = require('../models/DailyStats')
 const getDashboardData = require('../utils/dashboard');
+const { Op } = require('sequelize');
 
 exports.getData = async (req, res) => {
     try {
-      // Fetch total number of employees
-      const totalEmployees = await User.count();
-  
-      // Fetch total number of rejected requests
-      const totalRejectedRequests = await Request.count({
-        where: {
-          finalStatus: 'rejected'
-        }
-      });
-  
-      // Fetch total number of approved requests
-      const totalApprovedRequests = await Request.count({
-        where: {
-          finalStatus: 'approved'
-        }
-      });
-  
-      // Fetch total number of circulars
-      const totalCirculars = await Circular.count();
+      const companyId = req.user?.companyId;
+      
+      if (!companyId) {
+        return res.status(403).json({ message: 'Company context required' });
+      }
 
-      //fetch total departments
-      const totalDepartments = await Department.count();
+      // Fetch total number of employees for this company
+      const totalEmployees = await User.count({
+        where: { companyId }
+      });
+  
+      // Fetch total number of rejected requests for this company
+      // Requests are scoped via userId -> User.companyId
+      const companyUsers = await User.findAll({
+        where: { companyId },
+        attributes: ['id']
+      });
+      const companyUserIds = companyUsers.map(u => u.id);
+      
+      const totalRejectedRequests = companyUserIds.length > 0 ? await Request.count({
+        where: {
+          finalStatus: 'rejected',
+          userId: { [Op.in]: companyUserIds }
+        }
+      }) : 0;
+  
+      // Fetch total number of approved requests for this company
+      const totalApprovedRequests = companyUserIds.length > 0 ? await Request.count({
+        where: {
+          finalStatus: 'approved',
+          userId: { [Op.in]: companyUserIds }
+        }
+      }) : 0;
+  
+      // Fetch total number of circulars for this company
+      // Circulars are scoped via departmentId -> Department.companyId
+      const companyDepartments = await Department.findAll({
+        where: { companyId },
+        attributes: ['id']
+      });
+      const companyDepartmentIds = companyDepartments.map(d => d.id);
+      
+      // Note: Circulars don't have direct companyId, but we can filter by department
+      // For company-wide circulars, we need to check if they target company departments
+      const totalCirculars = await Circular.count({
+        where: {
+          [Op.or]: [
+            { targetType: 'company' },
+            {
+              targetType: 'department',
+              target: {
+                [Op.overlap]: companyDepartmentIds.map(id => String(id))
+              }
+            }
+          ]
+        }
+      });
+
+      //fetch total departments for this company
+      const totalDepartments = await Department.count({
+        where: { companyId }
+      });
 
       // Fetch today's and yesterday's statistics
     const today = new Date().toISOString().split('T')[0];
