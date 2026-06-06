@@ -1,67 +1,24 @@
 const { Company, Subscription, Payment, User, Department, Role, sequelize } = require('../models');
 const bcrypt = require('bcryptjs');
-
-// Pricing configuration
-const PRICING = {
-  NGN: {
-    starter: { monthly: 50000, yearly: 480000 },
-    professional: { monthly: 120000, yearly: 1150000 },
-    enterprise: { monthly: 250000, yearly: 2400000 }
-  },
-  USD: {
-    starter: { monthly: 250, yearly: 2400 },
-    professional: { monthly: 500, yearly: 4800 },
-    enterprise: { monthly: 1000, yearly: 9600 }
-  },
-  GBP: {
-    starter: { monthly: 250, yearly: 2400 },
-    professional: { monthly: 500, yearly: 4800 },
-    enterprise: { monthly: 1000, yearly: 9600 }
-  }
-};
-
-// Plan limits
-const PLAN_LIMITS = {
-  starter: {
-    maxUsers: 15,
-    maxDepartments: 3,
-    features: {
-      kpiManagement: false,
-      apiAccess: false,
-      advancedAnalytics: false,
-      customWorkflows: false,
-      auditLogs: false,
-      sso: false,
-      aiInsights: false
-    }
-  },
-  professional: {
-    maxUsers: 50,
-    maxDepartments: null, // unlimited
-    features: {
-      kpiManagement: true,
-      apiAccess: false,
-      advancedAnalytics: true,
-      customWorkflows: true,
-      auditLogs: true,
-      sso: false,
-      aiInsights: false
-    }
-  },
-  enterprise: {
-    maxUsers: null, // unlimited
-    maxDepartments: null, // unlimited
-    features: {
-      kpiManagement: true,
-      apiAccess: true,
-      advancedAnalytics: true,
-      customWorkflows: true,
-      auditLogs: true,
-      sso: true,
-      aiInsights: true
-    }
-  }
-};
+const { PRICING, PLAN_LIMITS, getPlanAmount, getLifetimeAmount, toPaystackAmount, resolveCurrencyFromCountry, getPricingForCompany, LIFETIME_PRICING } = require('../config/billing');
+const {
+  getPublicKey,
+  generatePaymentReference,
+  initializeTransaction,
+  verifyTransaction,
+  verifyWebhookSignature,
+} = require('../services/paystackService');
+const { getOrCreatePaystackPlan } = require('../services/paystackPlanService');
+const {
+  fulfillSubscriptionPayment,
+  fulfillPayment,
+  linkPaystackSubscription,
+  resolvePaystackSubscriptionCode,
+  handleSubscriptionCreated,
+  cancelCompanySubscription,
+  handlePaymentFailed,
+  handleSubscriptionDisabled,
+} = require('../services/subscriptionActivation');
 
 // Generate URL-friendly slug from company name
 const generateSlug = (name) => {
@@ -125,16 +82,8 @@ exports.registerCompany = async (req, res) => {
       });
     }
 
-    // Determine currency based on country
-    const africanCountries = ['NG', 'GH', 'KE', 'ZA', 'EG', 'MA', 'TZ', 'UG', 'RW', 'ET'];
-    const ukCountries = ['GB', 'UK'];
-    
-    let currency = 'USD';
-    if (africanCountries.includes(country)) {
-      currency = 'NGN';
-    } else if (ukCountries.includes(country)) {
-      currency = 'GBP';
-    }
+    // Determine currency based on country (aligned with internalops regional pricing)
+    const currency = resolveCurrencyFromCountry(country);
 
     // Generate unique slug
     const slug = await ensureUniqueSlug(generateSlug(companyName));
@@ -256,6 +205,9 @@ exports.getCompany = async (req, res) => {
     
     const company = await Company.findOne({
       where,
+      attributes: {
+        exclude: ['lifetimeOfferEnabled', 'settings', 'stripeCustomerId', 'paystackCustomerId'],
+      },
       include: [
         { model: Department, as: 'departments' },
         { model: Role, as: 'roles' }
@@ -334,12 +286,20 @@ exports.getSubscriptionStatus = async (req, res) => {
   try {
     const { companyId } = req.params;
 
+    if (req.user?.companyId && parseInt(companyId, 10) !== req.user.companyId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied to this company',
+      });
+    }
+
     const company = await Company.findByPk(companyId, {
       attributes: [
-        'id', 'name', 'subscriptionPlan', 'subscriptionStatus',
+        'id', 'name', 'country', 'subscriptionPlan', 'subscriptionStatus',
         'trialStartDate', 'trialEndDate', 'subscriptionStartDate',
-        'subscriptionEndDate', 'billingCycle', 'currency',
-        'maxUsers', 'maxDepartments', 'features'
+        'subscriptionEndDate', 'billingCycle', 'billingType', 'currency',
+        'lifetimeOfferEnabled', 'lifetimePurchasedAt',
+        'maxUsers', 'maxDepartments', 'features', 'settings',
       ]
     });
 
@@ -362,25 +322,59 @@ exports.getSubscriptionStatus = async (req, res) => {
       daysRemaining = Math.max(0, Math.ceil((trialEnd - now) / (1000 * 60 * 60 * 24)));
     }
 
-    // Get pricing for upgrade
-    const pricing = PRICING[company.currency] || PRICING.USD;
+    const { currency, region, regionLabel, pricing } = getPricingForCompany(company);
+
+    const activeSubscription = await Subscription.findOne({
+      where: { companyId },
+      order: [['createdAt', 'DESC']],
+    });
+
+    const recurring = activeSubscription?.metadata?.recurring === true;
+    const isLifetime =
+      company.billingType === 'lifetime' || activeSubscription?.metadata?.lifetime === true;
+    const cancelAtPeriodEnd = activeSubscription?.metadata?.cancelAtPeriodEnd === true;
+
+    const responseData = {
+      ...company.toJSON(),
+      usage: {
+        users: userCount,
+        maxUsers: company.maxUsers,
+        departments: departmentCount,
+        maxDepartments: company.maxDepartments
+      },
+      trial: {
+        isTrialing: company.subscriptionStatus === 'trialing',
+        daysRemaining
+      },
+      currency,
+      region,
+      regionLabel,
+      pricing,
+      billing: {
+        billingType: company.billingType || 'recurring',
+        recurring: recurring && !isLifetime,
+        isLifetime,
+        paystackSubscriptionCode: activeSubscription?.paystackSubscriptionCode || null,
+        cancelAtPeriodEnd,
+        cancelledAt: activeSubscription?.cancelledAt || null,
+        nextBillingDate: isLifetime ? null : company.subscriptionEndDate,
+        currentPeriodEnd: isLifetime
+          ? null
+          : activeSubscription?.currentPeriodEnd || company.subscriptionEndDate,
+        lifetimePurchasedAt: company.lifetimePurchasedAt,
+      },
+    };
+
+    if (company.lifetimeOfferEnabled && !isLifetime) {
+      const lifetimePricing = LIFETIME_PRICING[currency] || LIFETIME_PRICING.USD;
+      responseData.lifetimeOfferEnabled = true;
+      responseData.lifetimePricing = lifetimePricing;
+      responseData.lifetimeAmount = getLifetimeAmount(company);
+    }
 
     res.json({
       success: true,
-      data: {
-        ...company.toJSON(),
-        usage: {
-          users: userCount,
-          maxUsers: company.maxUsers,
-          departments: departmentCount,
-          maxDepartments: company.maxDepartments
-        },
-        trial: {
-          isTrialing: company.subscriptionStatus === 'trialing',
-          daysRemaining
-        },
-        pricing
-      }
+      data: responseData,
     });
 
   } catch (error) {
@@ -418,8 +412,15 @@ exports.changePlan = async (req, res) => {
       });
     }
 
+    if (req.user?.companyId && parseInt(companyId, 10) !== req.user.companyId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied to this company',
+      });
+    }
+
     const planLimits = PLAN_LIMITS[plan];
-    const pricing = PRICING[company.currency] || PRICING.USD;
+    const { currency, pricing } = getPricingForCompany(company);
     const amount = pricing[plan][billingCycle];
 
     // Update company
@@ -457,7 +458,405 @@ exports.changePlan = async (req, res) => {
 };
 
 /**
- * Activate subscription after payment
+ * Initialize Paystack checkout for subscription renewal
+ */
+exports.initializeSubscriptionPayment = async (req, res) => {
+  try {
+    const { companyId } = req.params;
+    const { billingType: requestedBillingType = 'recurring' } = req.body || {};
+
+    if (req.user?.companyId && parseInt(companyId, 10) !== req.user.companyId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied to this company',
+      });
+    }
+
+    const company = await Company.findByPk(companyId);
+    if (!company) {
+      return res.status(404).json({
+        success: false,
+        message: 'Company not found',
+      });
+    }
+
+    if (!process.env.PAYSTACK_SECRET_KEY) {
+      return res.status(503).json({
+        success: false,
+        message: 'Online payments are not configured. Contact support.',
+      });
+    }
+
+    const isLifetime = requestedBillingType === 'lifetime';
+
+    if (isLifetime) {
+      if (!company.lifetimeOfferEnabled) {
+        return res.status(403).json({
+          success: false,
+          message: 'Lifetime license is not available for your account. Contact support.',
+        });
+      }
+    } else if (requestedBillingType !== 'recurring') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid billing type',
+      });
+    }
+
+    const amount = isLifetime ? getLifetimeAmount(company) : getPlanAmount(company);
+    const reference = generatePaymentReference(company.id);
+    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+    const callbackUrl = `${frontendUrl}/subscription/callback`;
+    const paystackPlanCode = isLifetime ? null : await getOrCreatePaystackPlan(company);
+
+    await Payment.create({
+      companyId: company.id,
+      amount,
+      currency: company.currency,
+      status: 'pending',
+      paymentMethod: 'paystack',
+      paystackReference: reference,
+      description: isLifetime
+        ? `${company.subscriptionPlan} plan - lifetime license (one-time)`
+        : `${company.subscriptionPlan} plan - ${company.billingCycle} (recurring)`,
+      metadata: {
+        plan: company.subscriptionPlan,
+        billingCycle: company.billingCycle,
+        billingType: isLifetime ? 'lifetime' : 'recurring',
+        initiatedBy: req.user.id,
+        recurring: !isLifetime,
+        paystackPlanCode,
+      },
+    });
+
+    const paystackData = await initializeTransaction({
+      email: req.user.email,
+      amount,
+      currency: company.currency,
+      reference,
+      callbackUrl,
+      planCode: paystackPlanCode,
+      metadata: {
+        company_id: String(company.id),
+        user_id: String(req.user.id),
+        plan: company.subscriptionPlan,
+        billing_cycle: company.billingCycle,
+        billing_type: isLifetime ? 'lifetime' : 'recurring',
+        recurring: isLifetime ? 'false' : 'true',
+      },
+    });
+
+    res.json({
+      success: true,
+      data: {
+        reference: paystackData.reference,
+        accessCode: paystackData.access_code,
+        authorizationUrl: paystackData.authorization_url,
+        amount: toPaystackAmount(amount, company.currency),
+        currency: company.currency,
+        publicKey: getPublicKey(),
+        email: req.user.email,
+        billingType: isLifetime ? 'lifetime' : 'recurring',
+        recurring: !isLifetime,
+        paystackPlanCode,
+      },
+    });
+  } catch (error) {
+    console.error('Initialize subscription payment error:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to initialize payment',
+    });
+  }
+};
+
+/**
+ * Verify Paystack payment and activate subscription (called after checkout)
+ */
+exports.verifySubscriptionPayment = async (req, res) => {
+  try {
+    const { companyId, reference } = req.params;
+
+    if (req.user?.companyId && parseInt(companyId, 10) !== req.user.companyId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied to this company',
+      });
+    }
+
+    const transaction = await verifyTransaction(reference);
+
+    if (transaction.status !== 'success') {
+      return res.status(400).json({
+        success: false,
+        message: `Payment not completed (status: ${transaction.status})`,
+      });
+    }
+
+    const metadataCompanyId = transaction.metadata?.company_id;
+    if (metadataCompanyId && parseInt(metadataCompanyId, 10) !== parseInt(companyId, 10)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Payment does not belong to this company',
+      });
+    }
+
+    const result = await fulfillPayment({
+      companyId: parseInt(companyId, 10),
+      paystackReference: reference,
+      paystackAmount: transaction.amount,
+      paystackCurrency: transaction.currency,
+      channel: transaction.channel,
+      paidAt: transaction.paid_at,
+      transaction,
+    });
+
+    const isLifetime =
+      result.isLifetime ||
+      transaction.metadata?.billing_type === 'lifetime';
+
+    if (!isLifetime) {
+      const paystackSubscriptionCode = await resolvePaystackSubscriptionCode(transaction);
+      if (paystackSubscriptionCode) {
+        await linkPaystackSubscription({
+          companyId: parseInt(companyId, 10),
+          paystackSubscriptionCode,
+          transaction,
+        });
+      }
+    }
+
+    res.json({
+      success: true,
+      message: result.alreadyFulfilled
+        ? 'Subscription is already active'
+        : isLifetime
+          ? 'Lifetime license activated successfully'
+          : result.isRenewal
+            ? 'Subscription renewed successfully'
+            : 'Recurring subscription activated successfully',
+      data: {
+        plan: result.company.subscriptionPlan,
+        status: result.company.subscriptionStatus,
+        billingType: result.company.billingType,
+        currentPeriodEnd: result.company.subscriptionEndDate,
+        recurring: !isLifetime,
+        isLifetime,
+      },
+    });
+  } catch (error) {
+    console.error('Verify subscription payment error:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to verify payment',
+    });
+  }
+};
+
+/**
+ * Cancel recurring Paystack subscription (user can end at any time).
+ */
+exports.cancelSubscription = async (req, res) => {
+  try {
+    const { companyId } = req.params;
+    const { reason, immediate = false } = req.body;
+
+    if (req.user?.companyId && parseInt(companyId, 10) !== req.user.companyId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied to this company',
+      });
+    }
+
+    const result = await cancelCompanySubscription({
+      companyId: parseInt(companyId, 10),
+      reason,
+      immediate: Boolean(immediate),
+    });
+
+    res.json({
+      success: true,
+      message: result.immediate
+        ? 'Subscription ended immediately'
+        : 'Auto-renewal cancelled. You keep access until the end of your billing period.',
+      data: {
+        accessUntil: result.accessUntil,
+        subscriptionStatus: result.company.subscriptionStatus,
+        cancelAtPeriodEnd: !result.immediate,
+      },
+    });
+  } catch (error) {
+    console.error('Cancel subscription error:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to cancel subscription',
+    });
+  }
+};
+
+/**
+ * Paystack webhook — recurring billing lifecycle
+ */
+exports.paystackWebhook = async (req, res) => {
+  try {
+    const signature = req.headers['x-paystack-signature'];
+    const rawBody = req.body;
+
+    if (!verifyWebhookSignature(rawBody, signature)) {
+      return res.status(401).send('Invalid signature');
+    }
+
+    const event = JSON.parse(rawBody.toString());
+    const { event: eventType, data } = event;
+
+    if (eventType === 'charge.success') {
+      const transaction = data;
+      if (!transaction?.reference) {
+        return res.status(400).send('Missing reference');
+      }
+
+      let companyId = transaction.metadata?.company_id;
+
+      if (!companyId && transaction.subscription?.subscription_code) {
+        const sub = await Subscription.findOne({
+          where: { paystackSubscriptionCode: transaction.subscription.subscription_code },
+        });
+        companyId = sub?.companyId;
+      }
+
+      if (!companyId) {
+        console.warn('Paystack charge.success without company context:', transaction.reference);
+        return res.status(200).send('No company metadata');
+      }
+
+      await fulfillPayment({
+        companyId: parseInt(companyId, 10),
+        paystackReference: transaction.reference,
+        paystackAmount: transaction.amount,
+        paystackCurrency: transaction.currency,
+        channel: transaction.channel,
+        paidAt: transaction.paid_at,
+        transaction,
+      });
+
+      if (transaction.metadata?.billing_type !== 'lifetime') {
+        const paystackSubscriptionCode = await resolvePaystackSubscriptionCode(transaction);
+        if (paystackSubscriptionCode) {
+          await linkPaystackSubscription({
+            companyId: parseInt(companyId, 10),
+            paystackSubscriptionCode,
+            transaction,
+          });
+        }
+      }
+
+      return res.status(200).send('OK');
+    }
+
+    if (eventType === 'subscription.create') {
+      await handleSubscriptionCreated(data);
+      return res.status(200).send('OK');
+    }
+
+    if (eventType === 'subscription.disable' || eventType === 'subscription.not_renew') {
+      const code = data?.subscription_code || data?.code;
+      if (code) {
+        await handleSubscriptionDisabled(code);
+      }
+      return res.status(200).send('OK');
+    }
+
+    if (eventType === 'invoice.payment_failed') {
+      const subCode = data?.subscription?.subscription_code;
+      if (subCode) {
+        const sub = await Subscription.findOne({
+          where: { paystackSubscriptionCode: subCode },
+        });
+        if (sub) {
+          await handlePaymentFailed({
+            companyId: sub.companyId,
+            paystackSubscriptionCode: subCode,
+          });
+        }
+      }
+      return res.status(200).send('OK');
+    }
+
+    return res.status(200).send('Ignored');
+  } catch (error) {
+    console.error('Paystack webhook error:', error);
+    res.status(500).send('Webhook processing failed');
+  }
+};
+
+/**
+ * Support-only: enable or disable hidden lifetime license offer for a company.
+ * Not exposed in marketing UI — requires X-Support-Key header.
+ */
+exports.setLifetimeOffer = async (req, res) => {
+  try {
+    const { companyId } = req.params;
+    const { enabled, priceOverrides } = req.body;
+
+    if (typeof enabled !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        message: 'enabled (boolean) is required',
+      });
+    }
+
+    const company = await Company.findByPk(companyId);
+    if (!company) {
+      return res.status(404).json({
+        success: false,
+        message: 'Company not found',
+      });
+    }
+
+    if (company.billingType === 'lifetime') {
+      return res.status(400).json({
+        success: false,
+        message: 'Company already has an active lifetime license',
+      });
+    }
+
+    const settings = { ...(company.settings || {}) };
+
+    if (priceOverrides && typeof priceOverrides === 'object') {
+      settings.lifetimePriceOverrides = priceOverrides;
+    } else if (!enabled) {
+      delete settings.lifetimePriceOverrides;
+    }
+
+    await company.update({
+      lifetimeOfferEnabled: enabled,
+      settings,
+    });
+
+    res.json({
+      success: true,
+      message: enabled
+        ? 'Lifetime license offer enabled for this company'
+        : 'Lifetime license offer disabled for this company',
+      data: {
+        companyId: company.id,
+        companyName: company.name,
+        lifetimeOfferEnabled: enabled,
+        lifetimeAmount: enabled ? getLifetimeAmount(company) : null,
+        currency: company.currency,
+      },
+    });
+  } catch (error) {
+    console.error('Set lifetime offer error:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to update lifetime offer',
+    });
+  }
+};
+
+/**
+ * Activate subscription after payment (legacy manual reference — prefer Paystack flow)
  */
 exports.activateSubscription = async (req, res) => {
   const t = await sequelize.transaction();
@@ -474,7 +873,14 @@ exports.activateSubscription = async (req, res) => {
       });
     }
 
-    const pricing = PRICING[company.currency] || PRICING.USD;
+    if (req.user?.companyId && parseInt(companyId, 10) !== req.user.companyId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied to this company',
+      });
+    }
+
+    const { pricing } = getPricingForCompany(company);
     const amount = pricing[company.subscriptionPlan][company.billingCycle];
 
     // Set subscription dates

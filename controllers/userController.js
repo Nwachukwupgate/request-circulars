@@ -3,6 +3,8 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Department = require('../models/Department');
 const Role = require('../models/Role');
+const Company = require('../models/Company');
+const { buildSubscriptionPayload } = require('../utils/subscriptionAccess');
 const transporter = require('../config/emailConfig');
 const { generatePassword } = require('../utils/emailTemplate');
 const sendEmail = require('../utils/sendEmail');
@@ -151,7 +153,11 @@ exports.getUserDetails = async (req, res) => {
     
     // Find the user by ID and select only the relevant attributes
     const user = await User.findByPk(userId, {
-      attributes: ['id', 'firstName', 'surname', 'email', 'employeeType', 'profileImage', 'phone', 'bio', 'location', 'jobTitle', 'settings', 'lastActiveAt', 'createdAt'],
+      attributes: [
+        'id', 'firstName', 'surname', 'email', 'employeeType', 'profileImage',
+        'phone', 'bio', 'location', 'jobTitle', 'settings', 'lastActiveAt',
+        'createdAt', 'companyId', 'isCompanyAdmin',
+      ],
       include: [
         {
           model: Department,
@@ -162,6 +168,15 @@ exports.getUserDetails = async (req, res) => {
           model: Role,
           as: 'role',
           attributes: ['id', 'name'],
+        },
+        {
+          model: Company,
+          as: 'company',
+          attributes: [
+            'id', 'name', 'slug', 'country', 'subscriptionPlan', 'subscriptionStatus',
+            'trialEndDate', 'subscriptionEndDate', 'billingCycle', 'billingType', 'currency',
+            'lifetimeOfferEnabled', 'lifetimePurchasedAt', 'settings',
+          ],
         },
       ],
     });
@@ -174,8 +189,12 @@ exports.getUserDetails = async (req, res) => {
     // Update last active timestamp
     await user.update({ lastActiveAt: new Date() });
 
-    // Return the user details
-    res.status(200).json(user);
+    const subscription = buildSubscriptionPayload(user.company);
+
+    res.status(200).json({
+      ...user.toJSON(),
+      subscription,
+    });
   } catch (error) {
     console.error('Error fetching user details:', error);
     res.status(500).json({ message: 'Server error', error });

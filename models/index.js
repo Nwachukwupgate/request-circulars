@@ -17,6 +17,9 @@ const AIInsight = require('./AIInsight');
 const Notification = require('./Notification');
 const Circular = require('./Circular');
 const RefreshToken = require('./RefreshToken');
+const PaystackPlan = require('./PaystackPlan');
+const SupportTicket = require('./SupportTicket');
+const SupportMessage = require('./SupportMessage');
 
 // ==========================================
 // Company/Tenant Associations
@@ -129,6 +132,13 @@ User.hasMany(Notification, { foreignKey: 'userId', as: 'notifications' });
 RefreshToken.belongsTo(User, { foreignKey: 'userId', as: 'user' });
 User.hasMany(RefreshToken, { foreignKey: 'userId', as: 'refreshTokens' });
 
+Company.hasMany(SupportTicket, { foreignKey: 'companyId', as: 'supportTickets' });
+SupportTicket.belongsTo(Company, { foreignKey: 'companyId', as: 'company' });
+User.hasMany(SupportTicket, { foreignKey: 'userId', as: 'supportTickets' });
+SupportTicket.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+SupportTicket.hasMany(SupportMessage, { foreignKey: 'ticketId', as: 'messages' });
+SupportMessage.belongsTo(SupportTicket, { foreignKey: 'ticketId', as: 'ticket' });
+
 module.exports = {
   sequelize,
   Company,
@@ -148,5 +158,8 @@ module.exports = {
   RecommendedResource,
   Notification,
   Circular,
-  RefreshToken
+  RefreshToken,
+  PaystackPlan,
+  SupportTicket,
+  SupportMessage,
 };

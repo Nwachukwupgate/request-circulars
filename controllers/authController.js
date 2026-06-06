@@ -1,7 +1,8 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const { User, RefreshToken, Role, Department } = require('../models');
+const { User, RefreshToken, Role, Department, Company } = require('../models');
+const { buildSubscriptionPayload } = require('../utils/subscriptionAccess');
 require('dotenv').config();
 const transporter = require('../config/emailConfig');
 const { Op } = require('sequelize');
@@ -73,7 +74,16 @@ exports.login = async (req, res) => {
       where: { email },
       include: [
         { model: Role, as: 'role', attributes: ['id', 'name'] },
-        { model: Department, as: 'department', attributes: ['id', 'name'] }
+        { model: Department, as: 'department', attributes: ['id', 'name'] },
+        {
+          model: Company,
+          as: 'company',
+          attributes: [
+            'id', 'name', 'slug', 'country', 'subscriptionPlan', 'subscriptionStatus',
+            'trialEndDate', 'subscriptionEndDate', 'billingCycle', 'billingType', 'currency',
+            'lifetimeOfferEnabled', 'lifetimePurchasedAt', 'settings',
+          ],
+        },
       ]
     });
     
@@ -97,6 +107,8 @@ exports.login = async (req, res) => {
     // Update last active timestamp
     await user.update({ lastActiveAt: new Date() });
 
+    const subscription = buildSubscriptionPayload(user.company);
+
     // Respond with tokens and user info
     res.json({ 
       accessToken,
@@ -107,10 +119,14 @@ exports.login = async (req, res) => {
         email: user.email,
         firstName: user.firstName,
         surname: user.surname,
+        companyId: user.companyId,
+        isCompanyAdmin: user.isCompanyAdmin,
         role: user.role,
         department: user.department,
-        profileImage: user.profileImage
+        profileImage: user.profileImage,
+        company: subscription.company,
       },
+      subscription,
       message: 'Login Successful!' 
     });
   } catch (error) {

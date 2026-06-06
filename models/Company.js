@@ -93,6 +93,22 @@ Company.init({
     allowNull: false,
     defaultValue: 'monthly'
   },
+  billingType: {
+    type: DataTypes.ENUM('recurring', 'lifetime'),
+    allowNull: false,
+    defaultValue: 'recurring',
+    comment: 'recurring = Paystack subscription; lifetime = one-time perpetual license',
+  },
+  lifetimeOfferEnabled: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    comment: 'Support-granted flag — allows hidden lifetime checkout for selected companies',
+  },
+  lifetimePurchasedAt: {
+    type: DataTypes.DATE,
+    allowNull: true,
+  },
   // Limits based on plan
   maxUsers: {
     type: DataTypes.INTEGER,

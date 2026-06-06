@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { User, Role, Department, Company } = require('../models');
+const { getSubscriptionBlock, isSubscriptionExemptPath } = require('../utils/subscriptionAccess');
 require('dotenv').config();
 
 /**
@@ -54,7 +55,7 @@ const authenticateToken = async (req, res, next) => {
         },
         {
           model: Company,
-          attributes: ['id', 'name', 'slug', 'subscriptionStatus', 'subscriptionPlan', 'features', 'trialEndDate'],
+          attributes: ['id', 'name', 'slug', 'subscriptionStatus', 'subscriptionPlan', 'features', 'trialEndDate', 'billingType', 'subscriptionEndDate', 'lifetimeOfferEnabled'],
           as: 'company'
         }
       ]
@@ -67,26 +68,15 @@ const authenticateToken = async (req, res, next) => {
       });
     }
 
-    // Check if company subscription is valid
-    if (user.company) {
-      const { subscriptionStatus, trialEndDate } = user.company;
-      
-      if (subscriptionStatus === 'expired' || subscriptionStatus === 'cancelled') {
+    // Block app usage when subscription/trial ended (renewal routes are exempt)
+    if (user.company && !isSubscriptionExemptPath(req)) {
+      const block = getSubscriptionBlock(user.company);
+      if (block) {
         return res.status(403).json({
-          message: 'Your company subscription has expired. Please renew to continue.',
-          code: 'SUBSCRIPTION_EXPIRED'
+          message: block.message,
+          code: block.code,
+          subscriptionStatus: block.subscriptionStatus,
         });
-      }
-
-      // Check if trial has ended
-      if (subscriptionStatus === 'trialing' && trialEndDate) {
-        const now = new Date();
-        if (now > new Date(trialEndDate)) {
-          return res.status(403).json({
-            message: 'Your free trial has ended. Please subscribe to continue.',
-            code: 'TRIAL_ENDED'
-          });
-        }
       }
     }
 

@@ -12,6 +12,15 @@ const cloudinary = require('cloudinary').v2;
 
 
 const app = express();
+const companyController = require('./controllers/companyController');
+
+// Paystack webhook must use raw body for signature verification
+app.post(
+  '/api/companies/webhooks/paystack',
+  express.raw({ type: 'application/json' }),
+  companyController.paystackWebhook
+);
+
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
@@ -36,6 +45,8 @@ const kpiRoutes = require('./routes/kpi')
 const feedbackRoutes = require('./routes/feedback');
 const notificationRoutes = require('./routes/notifications');
 const companyRoutes = require('./routes/companies');
+const supportRoutes = require('./routes/support');
+const contactRoutes = require('./routes/contact');
 
 app.use('/uploads', express.static('uploads'));
 app.use('/api/auth', authRoutes);
@@ -49,6 +60,8 @@ app.use('/api/kpi', kpiRoutes);
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/companies', companyRoutes);
+app.use('/api/support', supportRoutes);
+app.use('/api/contact', contactRoutes);
 
 async function generateTokenForUser(email, password) {
   try {
